@@ -48,8 +48,20 @@ def main() -> int:
 
     print("== Python packages ==")
     for mod in [
-        "numpy", "pandas", "scipy", "statsmodels", "sklearn", "river", "ruptures",
-        "holidays", "lightgbm", "mlflow", "fastapi", "uvicorn", "streamlit", "yaml",
+        "numpy",
+        "pandas",
+        "scipy",
+        "statsmodels",
+        "sklearn",
+        "river",
+        "ruptures",
+        "holidays",
+        "lightgbm",
+        "mlflow",
+        "fastapi",
+        "uvicorn",
+        "streamlit",
+        "yaml",
         "pytest",
     ]:
         try:
@@ -72,8 +84,12 @@ def main() -> int:
     print("== Project files ==")
     root = Path(__file__).resolve().parents[1]
     for rel in [
-        "AGENTS.md", ".agents/rules", ".agents/workflows", "docs/BUILD_PLAN.md",
-        "docs/PROJECT_STATE.md", "configs/project.yaml",
+        "AGENTS.md",
+        ".agents/rules",
+        ".agents/workflows",
+        "docs/BUILD_PLAN.md",
+        "docs/PROJECT_STATE.md",
+        "configs/project.yaml",
     ]:
         report((root / rel).exists(), rel)
     report(

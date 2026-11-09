@@ -22,6 +22,7 @@ and store the end-of-task backbone parameters as the anchor.
 import torch
 from torch.func import functional_call, vmap, grad
 
+
 def fisher_diag(model, backbone_names, xs, ys, masks):
     """xs: [N,T,F], ys: [N,T], masks: [N,T] bool (True = real timestep). Returns {name: tensor}."""
     params = {n: p.detach() for n, p in model.named_parameters() if n in backbone_names}
@@ -33,7 +34,7 @@ def fisher_diag(model, backbone_names, xs, ys, masks):
         return (mf * (pred - y) ** 2).sum() / mf.sum().clamp(min=1.0)
 
     g = vmap(grad(sample_loss), in_dims=(None, 0, 0, 0))(params, xs, ys, masks)
-    return {n: (gi ** 2).mean(dim=0) for n, gi in g.items()}
+    return {n: (gi**2).mean(dim=0) for n, gi in g.items()}
 ```
 Notes: the model's forward must accept the same mask path used in training; the head for each sample's
 series must be selected inside the forward (series id is part of the input). Put the mask-building in
