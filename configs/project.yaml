@@ -1,0 +1,36 @@
+# All tunable numbers live here. Values marked TUNE are placeholders to be decided with evidence.
+seed: 42
+paths:
+  raw_dir: data/raw
+  processed_dir: data/processed
+  mlflow_uri: sqlite:///mlflow.db
+data:
+  granularity: daily          # D-003 OPEN
+  min_nonzero_days: 60        # TUNE: drop series with too little signal
+  min_history_days: 180       # TUNE: minimum history before a series is forecastable / MASE-eligible
+reference_model:
+  refresh_every_days: 90      # quarterly; frozen between refreshes
+  holiday_window_days: 3      # lead/lag around each holiday
+  country_calendars: [IN, US] # TUNE: depends on the dataset's region; verify
+drift:
+  detector: adwin             # adwin | page_hinkley
+  adwin_delta: 0.002          # TUNE
+  cooldown_days: 14           # TUNE
+  severity_override_z: 6.0    # TUNE: stricter than primary threshold
+  baseline_std_window_days: 60  # frozen pre-trigger window for normalisation
+ewc:
+  lambda_grid: [0.0, 10.0, 100.0, 1000.0]   # ablation sweep
+  fisher_decay_gamma: 0.9
+  lambda_scaling: static      # static | magnitude_scaled (heuristic, see spec 6.3)
+  lambda_min: 1.0
+  lambda_max: 1000.0
+  min_history_for_scaling_days: 60
+replay:
+  buffer_size: 2000           # TUNE: spec says hundreds to low thousands
+  sampling: reservoir_task_aware
+  recency_decay: 0.0          # 0 = hard cut after task boundary
+retrain:
+  fallback_validation_days: 5 # post-trigger accumulation window for validation fallback
+  min_retention_pool: 5       # below this, use the post-trigger fallback
+serving:
+  poll_interval_s: 5

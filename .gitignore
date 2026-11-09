@@ -1,0 +1,36 @@
+# python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+.pyright/
+*.egg-info/
+dist/
+build/
+.ipynb_checkpoints/
+
+# secrets and local config
+.env
+*.pem
+kaggle.json
+mcp_config.json
+
+# data and artifacts (regenerable, never commit)
+data/raw/*
+data/processed/*
+!data/raw/.gitkeep
+!data/processed/.gitkeep
+mlflow.db
+mlruns/
+mlartifacts/
+*.pt
+*.pth
+*.parquet
+*.csv
+!configs/*.csv
+
+# scratch
+scratch/
+.DS_Store
+Thumbs.db
