@@ -182,6 +182,21 @@ Counts represent calendar days with at least one record (weekends and zero-deman
 | $\ge 900$ active days | 43 | 45.7% |
 | $\ge 1000$ active days | 36 | 38.3% |
 
+*Note (2026-11-10, M1 Slice 2):* When aggregated to the business-day axis with weekend roll-forward (D-003) and applying D-010's operational definition of active business days ($\text{demand\_net} > 0$), the tier counts shift from the preliminary 43/21/30 to:
+- **Core ($\ge 900$ active business days):** 41 series (43.6%)
+- **Extended ($500\text{--}899$ active business days):** 22 series (23.4%)
+- **Sparse ($< 500$ active business days):** 31 series (33.0%)
+- **Total:** 94 series (100.0%)
+
+*Why the preliminary counts differed:* The preliminary 43/21/30 was measured on raw calendar days with at least one record (any demand). Three boundary series shifted:
+1. `Category_030 × Whse_J`: had 900 calendar days with records; 1 business day has net demand $\le 0$, leaving 899 active business days. Moves from Core ($\ge 900$) to Extended ($899$).
+2. `Category_032 × Whse_S`: had 926 calendar days; weekend collapse reduces calendar days to 882 business days, and 6 days have non-positive demand, leaving 876 active business days. Moves from Core ($\ge 900$) to Extended ($876$).
+   *(Core drops by 2: 43 - 2 = 41)*
+3. `Category_022 × Whse_A`: had 504 calendar days; weekend collapse leaves 498 business days, and 19 days have non-positive demand (18 negative return days + 1 zero day), leaving 479 active business days. Moves from Extended ($500\text{--}899$) to Sparse ($< 500$).
+   *(Extended receives 2 from core and loses 1 to sparse: 21 + 2 - 1 = 22; Sparse gains 1: 30 + 1 = 31)*
+
+Thresholds remain fixed at $\ge 900$ and $500\text{--}899$ per D-010.
+
 ---
 
 ## 8. Late-Start and Early-End Series
