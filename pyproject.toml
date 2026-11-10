@@ -61,8 +61,7 @@ target-version = "py311"
 src = ["src", "tests"]
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "B", "UP", "SIM", "NPY", "PD"]
-ignore = ["PD901"] 
+select = ["E", "F", "I", "B", "UP", "SIM", "NPY", "PD"] 
 
 [tool.pyright]
 include = ["src", "tests", "scripts"]
