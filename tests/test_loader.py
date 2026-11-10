@@ -305,6 +305,34 @@ def test_sort_tie_break_warehouse_only() -> None:
     pd.testing.assert_frame_equal(clean_df, clean_shuffled)
 
 
+def test_sort_reverse_dates_and_warehouse_tie() -> None:
+    """Rows on three dates listed in reverse chronological order with a warehouse tie.
+
+    Asserts exact chronological output order with warehouse tie-break.
+    """
+    df = pd.DataFrame(
+        {
+            "Product_Code": ["Product_001"] * 4,
+            "Warehouse": ["Whse_A", "Whse_B", "Whse_A", "Whse_A"],
+            "Product_Category": ["Category_001"] * 4,
+            "Date": ["2012/1/3", "2012/1/2", "2012/1/2", "2012/1/1"],
+            "Order_Demand": ["100", "200", "150", "50"],
+        }
+    )
+    clean_df, _ = clean_demand_dataframe(df, "2012-01-01", "2016-12-31")
+
+    expected_tuples = [
+        ("Product_001", "Whse_A", "Category_001", pd.Timestamp("2012-01-01"), 50),
+        ("Product_001", "Whse_A", "Category_001", pd.Timestamp("2012-01-02"), 150),
+        ("Product_001", "Whse_B", "Category_001", pd.Timestamp("2012-01-02"), 200),
+        ("Product_001", "Whse_A", "Category_001", pd.Timestamp("2012-01-03"), 100),
+    ]
+
+    assert [
+        (p, w, c, d, s) for p, w, c, d, s in clean_df.itertuples(index=False)
+    ] == expected_tuples
+
+
 def test_shuffle_with_ties_multiple_seeds() -> None:
     """Deliberate ties on first 4 keys with varying demands shuffled under multiple seeds."""
     df = pd.DataFrame(
