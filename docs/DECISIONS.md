@@ -31,7 +31,7 @@ Decision: Date window is 2012-01-01 to 2016-12-31. This drops the 640 rows from 
 Status: accepted.
 
 ## D-007 Missing dates
-Decision: Drop the 11,239 rows with no date and don’t impute. Flag series with more than 5% of rows lost, and report the demand volume lost.
+Decision: Drop the 11,239 rows with no date and don’t impute. Flag series with more than 5% of rows lost, and report the demand volume lost. Evidence (M1 slice 1, verified with two independent implementations): the 11,239 undated rows have net signed demand +10,090 against gross absolute demand 11,159,390 and 4,570 negative rows. Category_019 x Whse_A accounts for 10,833 rows, net +10,000, gross 11,048,348. Dropping them removes almost no net demand. Missing date = empty string or the literal NA.
 Status: accepted.
 
 ## D-008 Duplicate rows
@@ -47,5 +47,10 @@ Decision: Series are partitioned into three fixed tiers: core (900 or more activ
 Status: accepted.
 
 ## D-011 Loader sorting
-Decision: The loader always sorts by date, with a test.
+Decision: The loader always sorts by date, with a test. The sort key is (date, warehouse, category, product_code, demand_signed); the fifth key makes output independent of input row order. Tests prove each key matters.
+Status: accepted.
+
+## D-012 Series lifecycle
+Decision: A (category, warehouse) series is absent before its first record and zero-filled from its first record to 2016-12-30.
+Rationale: Zeros before a series exists would look like a huge fake step; zeros after it exists are real demand falling to zero, which the drift detector should see.
 Status: accepted.

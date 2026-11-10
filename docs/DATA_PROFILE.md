@@ -41,6 +41,7 @@ Profiling performed on raw data with:
   * `2016`: 188,645 records
   * `2017`: 53 records
   * *2012-01-01 through 2016-12-31 Subtotal:* 1,036,643 records (99.93% of valid-date records)
+* **Series Survival in Window:** All 94 observed `Product_Category × Warehouse` series survive the 2012-01-01 through 2016-12-31 date window (100% survival rate; zero series dropped by date window filtering).
 
 ---
 
@@ -48,20 +49,22 @@ Profiling performed on raw data with:
 
 * **Total Missing Date Records:** 11,239 (1.07% of dataset)
 * **Warehouse Distribution of Missing Dates:** 11,239 of 11,239 (100.0%) occur in `Whse_A`.
-* **Complete List of Series with Missing Dates (7 of 94 series):**
+* **Missing Date Representation:** Missing dates appear as empty strings or the literal string `"NA"`.
+* **Net and Gross Demand Impact:** Dropping the 11,239 undated records removes only `+10,090` net signed demand against `11,159,390` gross absolute demand across `4,570` negative demand rows.
+* **Complete List of Series with Missing Dates (7 of 94 series, verified independently):**
 
-| Series | Total Raw Records | Missing-Date Records | Missing-Date Share |
-|---|---:|---:|---:|
-| `Category_019 × Whse_A` | 73,390 | 10,833 | 14.76% |
-| `Category_005 × Whse_A` | 1,563 | 44 | 2.82% |
-| `Category_028 × Whse_A` | 11,448 | 290 | 2.53% |
-| `Category_026 × Whse_A` | 3,377 | 32 | 0.95% |
-| `Category_031 × Whse_A` | 1,327 | 12 | 0.90% |
-| `Category_006 × Whse_A` | 3,945 | 25 | 0.63% |
-| `Category_021 × Whse_A` | 13,589 | 3 | 0.02% |
-| *Subtotal (7 series above)* | 108,639 | 11,239 | 10.35% |
-| *All remaining 87 series* | 939,936 | 0 | 0.00% |
-| **Total (all 94 series)** | **1,048,575** | **11,239** | **1.07%** |
+| Series | Total Raw Records | Missing-Date Records | Missing-Date Share | Net Signed Demand | Gross Abs Demand | Negative Rows |
+|---|---:|---:|---:|---:|---:|---:|
+| `Category_019 × Whse_A` | 73,390 | 10,833 | 14.76% | +10,000 | 11,048,348 | 4,370 |
+| `Category_005 × Whse_A` | 1,563 | 44 | 2.82% | 0 | 6,800 | 22 |
+| `Category_028 × Whse_A` | 11,448 | 290 | 2.53% | 0 | 94,758 | 144 |
+| `Category_026 × Whse_A` | 3,377 | 32 | 0.95% | 0 | 1,124 | 16 |
+| `Category_031 × Whse_A` | 1,327 | 12 | 0.90% | 0 | 270 | 6 |
+| `Category_006 × Whse_A` | 3,945 | 25 | 0.63% | 0 | 8,000 | 12 |
+| `Category_021 × Whse_A` | 13,589 | 3 | 0.02% | +90 | 90 | 0 |
+| *Subtotal (7 series above)* | 108,639 | 11,239 | 10.35% | +10,090 | 11,159,390 | 4,570 |
+| *All remaining 87 series* | 939,936 | 0 | 0.00% | 0 | 0 | 0 |
+| **Total (all 94 series)** | **1,048,575** | **11,239** | **1.07%** | **+10,090** | **11,159,390** | **4,570** |
 
 *Arithmetic:*
 $$\text{Total raw records} = 1,048,575$$
