@@ -44,6 +44,7 @@ Status: accepted.
 
 ## D-010 Series tiers
 Decision: Series are partitioned into three fixed tiers: core (900 or more active days, 43 series), extended (500–899 active days, 21 series), and sparse (under 500 active days, 30 series). Drift evaluation runs on the core tier, while all 94 series are retained in the data. "Active" is defined as net demand above zero (counts will shift slightly from raw record counts). Thresholds are fixed in advance of drift evaluation to avoid outcome-dependent tuning.
+Note (2026-11-10, M1 Slice 2): Under D-003 business-day aggregation (weekend roll-forward) and D-010's net demand > 0 rule, final series tier counts shift from the preliminary 43/21/30 to 41 core, 22 extended, 31 sparse (total 94). The preliminary 43/21/30 was measured on raw calendar days with at least one record (any demand). Category_001 x Whse_C sits at exactly 900 active business days (qualifying for core), alongside Category_030 x Whse_J at 899 active business days (falling to extended by just 1 non-positive day). In total, exactly 3 series shifted at boundaries: Category_030 x Whse_J (900 cal_days -> 899 active bdays, 1 day net <= 0; moves core -> extended); Category_032 x Whse_S (926 cal_days -> 882 bdays after weekend collapse -> 876 active bdays; moves core -> extended); Category_022 x Whse_A (504 cal_days -> 498 bdays after weekend collapse -> 479 active bdays after 19 non-positive days; moves extended -> sparse). The fixed thresholds (900, 500) are preserved.
 Status: accepted.
 
 ## D-011 Loader sorting
@@ -53,4 +54,10 @@ Status: accepted.
 ## D-012 Series lifecycle
 Decision: A (category, warehouse) series is absent before its first record and zero-filled from its first record to 2016-12-30.
 Rationale: Zeros before a series exists would look like a huge fake step; zeros after it exists are real demand falling to zero, which the drift detector should see.
+Note (2026-11-10, M1 Slice 2): In series metadata, last_date is defined as the last business day with non-zero net demand (a recorded net-zero day is indistinguishable from a filled zero), and trailing_zero_days is measured strictly from it through axis end.
 Status: accepted.
+
+## D-013 Retirement of series that stop
+Context: 6 Whse_S series have their last recorded demand in late 2015 / early 2016 (>30 business days before axis end 2016-12-30), accumulating between 124 and 329 trailing zero days.
+Decision: OPEN — retirement of series that stop (6 Whse_S series, evidence in the build report), to be decided before M5.
+Status: open.
