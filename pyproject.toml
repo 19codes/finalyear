@@ -62,7 +62,7 @@ src = ["src", "tests"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "SIM", "NPY", "PD"]
-ignore = ["PD901"]
+ignore = ["PD901"] 
 
 [tool.pyright]
 include = ["src", "tests", "scripts"]
@@ -72,3 +72,6 @@ typeCheckingMode = "standard"
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"
+markers = [
+  "integration: marks integration tests that read raw data (deselect with '-m \"not integration\"')",
+]
