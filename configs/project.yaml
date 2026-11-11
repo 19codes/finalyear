@@ -11,6 +11,10 @@ data:
   tier_threshold_core: 900    # D-010: >= 900 active business days (net demand > 0)
   tier_threshold_extended: 500 # D-010: 500..899 active business days
   undated_flag_share: 0.05    # D-007: flag series with > 5% missing-date rows
+simulator:
+  cohort: all                 # all | core | extended | sparse
+  start_date: null            # optional YYYY-MM-DD
+  end_date: null              # optional YYYY-MM-DD
 reference_model:
   refresh_every_days: 90      # quarterly; frozen between refreshes
   holiday_window_days: 3      # lead/lag around each holiday

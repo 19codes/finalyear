@@ -1,11 +1,11 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, Self, cast
 
 import pandas as pd
 import yaml
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 
 class PathsConfig(BaseModel):
@@ -47,16 +47,69 @@ class DataConfig(BaseModel):
         return cast(pd.Timestamp, b_range[-1])
 
 
+VALID_COHORTS = {"all", "core", "extended", "sparse"}
+
+
+class SimulatorConfig(BaseModel):
+    """Configuration for stream simulation window and series cohort."""
+
+    cohort: str = "all"
+    start_date: str | None = None
+    end_date: str | None = None
+
+    @field_validator("cohort")
+    @classmethod
+    def validate_cohort(cls, v: str) -> str:
+        if v not in VALID_COHORTS:
+            raise ValueError(f"Invalid cohort '{v}'. Must be one of: {sorted(VALID_COHORTS)}")
+        return v
+
+    @model_validator(mode="after")
+    def validate_dates_order(self) -> Self:
+        if (
+            self.start_date is not None
+            and self.end_date is not None
+            and pd.Timestamp(self.end_date) < pd.Timestamp(self.start_date)
+        ):
+            raise ValueError(
+                f"Simulator end_date ({self.end_date}) cannot be before "
+                f"start_date ({self.start_date})"
+            )
+        return self
+
+
 class ProjectConfig(BaseModel):
     """Root configuration object loaded from configs/project.yaml.
 
-    Paths and data sections are strictly typed. Other sections are preserved as dicts
+    Paths, data, and simulator sections are strictly typed. Other sections are preserved as dicts
     until their respective milestones.
     """
 
     seed: int = 42
     paths: PathsConfig = Field(default_factory=PathsConfig)
     data: DataConfig = Field(default_factory=DataConfig)
+    simulator: SimulatorConfig = Field(default_factory=SimulatorConfig)
+
+    @model_validator(mode="after")
+    def validate_simulator_against_data(self) -> Self:
+        axis_start = self.data.axis_start
+        axis_end = self.data.axis_end
+        axis_repr = f"[{axis_start.strftime('%Y-%m-%d')}, {axis_end.strftime('%Y-%m-%d')}]"
+        if self.simulator.start_date is not None:
+            sim_start = pd.Timestamp(self.simulator.start_date)
+            if sim_start < axis_start or sim_start > axis_end:
+                raise ValueError(
+                    f"Simulator start_date ({self.simulator.start_date}) is outside "
+                    f"project business-day axis {axis_repr}"
+                )
+        if self.simulator.end_date is not None:
+            sim_end = pd.Timestamp(self.simulator.end_date)
+            if sim_end < axis_start or sim_end > axis_end:
+                raise ValueError(
+                    f"Simulator end_date ({self.simulator.end_date}) is outside "
+                    f"project business-day axis {axis_repr}"
+                )
+        return self
 
     # Untyped sections (to be typed in subsequent milestones)
     reference_model: dict[str, Any] = Field(default_factory=dict)
