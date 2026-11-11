@@ -61,3 +61,20 @@ Status: accepted.
 Context: 6 Whse_S series have their last recorded demand in late 2015 / early 2016 (>30 business days before axis end 2016-12-30), accumulating between 124 and 329 trailing zero days.
 Decision: OPEN — retirement of series that stop (6 Whse_S series, evidence in the build report), to be decided before M5.
 Status: open.
+
+## D-014 Stream Simulator Replay Granularity, Event Contract, and Pure Emitter Design
+Context: Spec §5.2 Step 3 and §6.5 require chronological logical-time replay for benchmarking without wall-clock dependency or lookahead leakage.
+Decision:
+1. Replay granularity: The simulator advances in discrete business-day ticks (one tick per business day along the calendar axis).
+2. Protocol contract: At tick t, day t's actual demand is revealed in `TickEvent.records`. At the end of tick t, a forecaster predicts day t+1 using only history up to t. Calendar covariates for future dates are known in advance and allowed.
+3. Pure emitter design: The simulator is a single-pass forward iterator (`Iterator[TickEvent]`). There is no seek, reset, random access, or `get_history()` method. Consumers maintain their own observation buffers. A second iteration of an exhausted simulator raises `RuntimeError`.
+4. Absolute tick numbering: `tick: int` is the 0-based business-day index relative to project global axis start (`data.axis_start`). Setting `start_date` or `end_date` preserves absolute tick indices.
+5. Empty ticks: Any business day with zero active records emits `TickEvent(tick=t, date=d, records=())`.
+6. Construction-time validation: The simulator inspects input DataFrames at initialization to fail fast on malformed data (schema mismatch, weekend timestamps, dates outside the axis, duplicate records, non-contiguous series). This check is read-only and does not announce series early or shape emitted values.
+7. Declared limitation: Cohort selection (`cohort: core | extended | sparse`) queries tiers computed over the full historical period (hindsight), which is a declared evaluation limitation.
+Status: accepted; item 2 (forecast at t predicts t+1) depends on D-015, still proposed.
+
+## D-015 Forecast Horizon Assumption (h = 1 business day)
+Context: The spec refers to daily aggregation, demand forecasting, residuals, and next forecast, but never states an explicit numerical forecast horizon sentence (SPEC_ISSUES #16).
+Decision: The benchmark forecasting task is defined as 1-business-day-ahead daily demand forecasting (h = 1 business day). At the end of business day t, models forecast demand for business day t+1.
+Status: proposed assumption (pending team confirmation).
