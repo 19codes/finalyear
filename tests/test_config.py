@@ -6,7 +6,7 @@ import pandas as pd
 import pytest
 from pydantic import ValidationError
 
-from driftcl.config import DataConfig, PathsConfig, ProjectConfig, load_config
+from driftcl.config import DataConfig, PathsConfig, ProjectConfig, SimulatorConfig, load_config
 
 
 def test_load_config_default() -> None:
@@ -72,3 +72,68 @@ seed: "not-a-number"
     )
     with pytest.raises(ValidationError):
         load_config(invalid_yaml)
+
+
+def test_simulator_config_defaults() -> None:
+    cfg = SimulatorConfig()
+    assert cfg.cohort == "all"
+    assert cfg.start_date is None
+    assert cfg.end_date is None
+
+
+def test_simulator_config_invalid_cohort() -> None:
+    with pytest.raises(ValidationError, match="Invalid cohort 'ultra'"):
+        SimulatorConfig(cohort="ultra")
+
+
+def test_simulator_config_end_before_start() -> None:
+    with pytest.raises(ValidationError, match="cannot be before start_date"):
+        SimulatorConfig(start_date="2014-01-01", end_date="2013-01-01")
+
+
+def test_simulator_config_start_outside_axis() -> None:
+    # Axis for 2012-01-01..2016-12-31 is 2012-01-02..2016-12-30
+    with pytest.raises(ValidationError, match="outside project business-day axis"):
+        ProjectConfig(
+            data=DataConfig(window_start="2012-01-01", window_end="2016-12-31"),
+            simulator=SimulatorConfig(start_date="2011-12-30"),
+        )
+
+
+def test_simulator_config_end_outside_axis() -> None:
+    with pytest.raises(ValidationError, match="outside project business-day axis"):
+        ProjectConfig(
+            data=DataConfig(window_start="2012-01-01", window_end="2016-12-31"),
+            simulator=SimulatorConfig(end_date="2017-01-02"),
+        )
+
+
+def test_simulator_config_single_day_window() -> None:
+    cfg = SimulatorConfig(start_date="2014-03-05", end_date="2014-03-05")
+    assert cfg.start_date == "2014-03-05"
+    assert cfg.end_date == "2014-03-05"
+    project_cfg = ProjectConfig(
+        data=DataConfig(window_start="2012-01-01", window_end="2016-12-31"),
+        simulator=cfg,
+    )
+    assert project_cfg.simulator.start_date == "2014-03-05"
+
+
+def test_simulator_config_accepts_exact_axis_boundaries() -> None:
+    data = DataConfig(window_start="2012-01-01", window_end="2016-12-31")
+    for sim_cfg in [
+        SimulatorConfig(start_date="2012-01-02"),
+        SimulatorConfig(start_date="2016-12-30"),
+        SimulatorConfig(end_date="2012-01-02"),
+        SimulatorConfig(end_date="2016-12-30"),
+    ]:
+        cfg = ProjectConfig(data=data, simulator=sim_cfg)
+        assert cfg.simulator == sim_cfg
+
+
+def test_simulator_config_rejects_opposite_axis_boundaries() -> None:
+    data = DataConfig(window_start="2012-01-01", window_end="2016-12-31")
+    with pytest.raises(ValidationError, match="outside project business-day axis"):
+        ProjectConfig(data=data, simulator=SimulatorConfig(start_date="2017-01-02"))
+    with pytest.raises(ValidationError, match="outside project business-day axis"):
+        ProjectConfig(data=data, simulator=SimulatorConfig(end_date="2011-12-30"))
