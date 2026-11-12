@@ -22,6 +22,13 @@ Status: accepted.
 Candidates: (a) MLP over lag window + calendar features + series embedding; (b) small GRU backbone.
 Default recommendation: (a) MLP backbone + per-series head. It is cheaper, easier to mask, and makes the
 per-sample Fisher simple. Record the final choice and parameter count here.
+Pre-registered selection rules (appended 2026-11-12):
+1. Provisional architecture: shared MLP backbone with per-series heads. All M3 baselines and later CL methods share the same backbone, input features, optimiser and training budget; only the update policy differs.
+2. Selection data: warm-up ticks 0..260 only (train 0..200, validate 201..260). No tick >= 261 may be used to choose architecture or hyperparameters.
+3. Search budget: at most 8 configurations from a grid declared in `configs/project.yaml` before any run; selection metric = macro MASE on the core tier over the validation window; if two configs are within 2% relative, take the smaller model.
+4. Selection runs are logged as MLflow runs tagged `phase=selection`; evaluation runs tagged `phase=evaluation`.
+5. Review point: confirm or replace by the end of M4. Any later change requires re-running all M3 baselines and is recorded as a new decision.
+Status: provisional (not closed).
 
 ## D-005 Experiment tracking
 MLflow with SQLite backend (`sqlite:///mlflow.db`), local artifacts. No remote server.
@@ -59,8 +66,13 @@ Status: accepted.
 
 ## D-013 Retirement of series that stop
 Context: 6 Whse_S series have their last recorded demand in late 2015 / early 2016 (>30 business days before axis end 2016-12-30), accumulating between 124 and 329 trailing zero days.
-Decision: OPEN — retirement of series that stop (6 Whse_S series, evidence in the build report), to be decided before M5.
-Status: open.
+Decision:
+1. The online stream, every forecaster, drift detector and retraining job sees all 94 series zero-filled to the end of the axis (D-012); no series is dropped, retired or masked online, because retirement is only knowable with hindsight.
+2. Headline results are reported on the core tier (41 series; none of the 6 retired series is core).
+3. The D-013 mask (`trailing_zero_days > 30`, active window `<= last_date`) is a Stage-2 side-by-side diagnostic for extended/sparse/all, always shown next to the unmasked numbers, never replacing them.
+4. M5: drift alarms on the 6 retired Whse_S series are labelled "series-death events", listed separately and excluded from drift-detection precision/recall.
+Alternatives rejected: dropping the series from training/stream (hindsight); masking in the headline (hides how methods handle a real demand collapse).
+Status: accepted (2026-11-12).
 
 ## D-014 Stream Simulator Replay Granularity, Event Contract, and Pure Emitter Design
 Context: Spec §5.2 Step 3 and §6.5 require chronological logical-time replay for benchmarking without wall-clock dependency or lookahead leakage.

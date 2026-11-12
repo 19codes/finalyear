@@ -44,7 +44,7 @@ M3 — Metrics + evaluation harness + baselines (Status: Slice 2 evaluation harn
 ## Open issues / questions for the team
 - Supervisor: confirm novelty framing, that "baseline wins" is an acceptable reported outcome, and confirm D-015 `h = 1 business day` forecast horizon (team agreement relayed 2026-11-12; SPEC_ISSUES #16)
 - Holiday calendar for the reference model is unverified (SPEC_ISSUES 15); test candidates in M5
-- D-013 OPEN: retirement of series that stop (6 Whse_S series with 124–329 trailing zero days), to be decided before M5
+- D-004 provisional: shared MLP backbone + per-series heads; pre-registered warm-up selection (ticks 0..260, at most 8 grid configs, macro MASE on core); confirm or replace by end of M4
 - Extreme return day (Category_028 x Whse_A, -107,497): check outlier handling for drift in M5
 
 ## Next 3 actions
