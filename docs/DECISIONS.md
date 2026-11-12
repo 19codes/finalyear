@@ -72,12 +72,12 @@ Decision:
 5. Empty ticks: Any business day with zero active records emits `TickEvent(tick=t, date=d, records=())`.
 6. Construction-time validation: The simulator inspects input DataFrames at initialization to fail fast on malformed data (schema mismatch, weekend timestamps, dates outside the axis, duplicate records, non-contiguous series). This check is read-only and does not announce series early or shape emitted values.
 7. Declared limitation: Cohort selection (`cohort: core | extended | sparse`) queries tiers computed over the full historical period (hindsight), which is a declared evaluation limitation.
-Status: accepted; item 2 (forecast at t predicts t+1) depends on D-015, still proposed.
+Status: accepted (D-015 accepted on 2026-11-12; supervisor consultation pending).
 
 ## D-015 Forecast Horizon Assumption (h = 1 business day)
 Context: The spec refers to daily aggregation, demand forecasting, residuals, and next forecast, but never states an explicit numerical forecast horizon sentence (SPEC_ISSUES #16).
 Decision: The benchmark forecasting task is defined as 1-business-day-ahead daily demand forecasting (h = 1 business day). At the end of business day t, models forecast demand for business day t+1.
-Status: proposed assumption (pending team confirmation).
+Status: accepted (team agreement relayed by the project lead on 2026-11-12; supervisor not yet consulted).
 
 ## D-016 Evaluation Metrics, Frozen Lag-5 MASE Scale, Exclusions, and Cohort Aggregation
 Context: Spec §8 requires MAE, RMSE, WAPE, and MASE and §12 #26 / Rule 22 require minimum-history exclusion, but the spec omits algebraic formulas, WAPE units, MASE pre-eval windowing and seasonal lag, degenerate-input handling, and cross-series aggregation (SPEC_ISSUES #18, #19). Also note target `demand = max(demand_net, 0)` (D-009), where raw calendar-day aggregation in DATA_PROFILE §6 has 496 of 69,915 series-days with net demand < 0 (0.709%).
@@ -89,3 +89,14 @@ Decision:
 5. Cohort aggregation: Compute per-series `SeriesMetrics` first, then report both pooled and macro cohort aggregates (`macro_mae`, `pooled_mae`, `macro_rmse`, `pooled_rmse`, `pooled_wape`, `macro_wape`, `macro_mase`, `macro_mase_median`), omitting `wape_excluded` series from both numerator and denominator of `pooled_wape`.
 Alternatives rejected: Expanding or post-eval MASE denominators (leakage / shifting yardstick); lag-1 persistence denominator (ignores 5-day business-week seasonality); storing WAPE as 0–100 percentages; zero-filling or silently dropping excluded series; reporting only pooled WAPE (can mask forgetting on smaller series).
 Status: accepted.
+
+## D-017 Evaluation Harness Protocol, Reference Forecasters, and Limitations
+Context: M3 slice 2 adds the strictly causal logical-time evaluation harness (`src/driftcl/evaluation/harness.py`), typed evaluation boundary parameters in `configs/project.yaml` / `EvaluationConfig`, and two non-learned reference forecasters (`PersistenceForecaster`, `SeasonalNaiveForecaster`) prior to implementing neural baselines, LightGBM, and MLflow experiment logging in subsequent slices.
+Decision:
+1. Forecaster interface (`Forecaster` protocol): exposes `update(event: TickEvent) -> None` and `predict(next_date: pd.Timestamp) -> Mapping[SeriesKey, float]`, reusing `SeriesKey` from `metrics.py`. Forecasters only receive past/current `TickEvent` records and the target `next_date`; they never see the simulator, raw DataFrame, `series_meta`, D-013 mask, or future events.
+2. Strictly causal Stage 1 loop at tick `t`: (a) when `t >= eval_start_tick`, score the pending forecast issued at `t - 1` against `event.demand` before the forecaster sees tick `t` (first-appearance ticks are emitted with `y_pred = NaN`, `scored = False`); (b) collect pre-evaluation `history_y` from each series' first record (D-012) through strictly `eval_start_tick - 1` (`event.tick < eval_start_tick`), then call `forecaster.update(event)`; (c) when `t >= eval_start_tick - 1`, call `forecaster.predict(date_t + 1 business day)`, immediately snapshot into a plain dict, and reject non-Mapping outputs, missing observed series, unexpected extra series, or non-finite values with `ValueError`. The trailing post-stream forecast issued after the last tick is validated but excluded from the tidy `forecasts` table and `canonical_hash`.
+3. Fixed evaluation start boundary (`eval_start_tick = 261`, `2013-01-01`): full calendar year 2012 (`261` business days, ticks `0..260`) serves as warm-up and `1,044` of `1,305` business days (`80.0%`) are scored. Chosen in advance so M3 slice 3's `static` baseline sees a complete yearly seasonal cycle rather than becoming a strawman (SPEC_ISSUES #10); never tuned on benchmark outcomes.
+4. Side-by-side D-013 reporting (`d013_trailing_zero_days = 30`): Stage 2 defaults to `apply_d013_mask=False` (D-012). When `series_meta_df` is provided, `score_forecast_result` / `evaluate_forecaster` compute unmasked and D-013-masked (`trailing_zero_days > 30`, active window `<= last_date`) reports from identical Stage 1 `forecasts` across tiers present in `series_meta_df` plus `"all"`, requiring `primary_tier` (default `"core"`) to exist.
+5. Reference forecasters (`src/driftcl/baselines/reference.py`): `"persistence"` forecasts each series' last observed demand; `"seasonal-naive"` forecasts lag-5 demand (`buf[0]`) once 5 observations exist and falls back to persistence (`buf[-1]`) during cold start (`< 5` observations).
+6. Declared limitations: `d013_mask` uses full-window hindsight (`series_meta.last_date`) as permitted only for retrospective Stage 2 diagnostics (D-014); D-013 itself remains open; no accuracy figures are recorded until logged runs exist (Rule 23).
+Status: accepted (D-013 remains open; supervisor consultation on D-015 pending).

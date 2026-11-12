@@ -85,6 +85,8 @@ class EvaluationConfig(BaseModel):
     min_eval_days: int = 1
     mase_seasonal_period: int = 5
     mase_warmup_days: int | None = 60
+    eval_start_tick: int = 261
+    d013_trailing_zero_days: int = 30
 
     @model_validator(mode="after")
     def validate_thresholds(self) -> Self:
@@ -101,6 +103,12 @@ class EvaluationConfig(BaseModel):
             raise ValueError(
                 f"mase_warmup_days ({self.mase_warmup_days}) must be > "
                 f"mase_seasonal_period ({self.mase_seasonal_period})"
+            )
+        if self.eval_start_tick < 0:
+            raise ValueError(f"eval_start_tick must be >= 0, got {self.eval_start_tick}")
+        if self.d013_trailing_zero_days < 1:
+            raise ValueError(
+                f"d013_trailing_zero_days must be >= 1, got {self.d013_trailing_zero_days}"
             )
         return self
 
@@ -137,6 +145,12 @@ class ProjectConfig(BaseModel):
                     f"Simulator end_date ({self.simulator.end_date}) is outside "
                     f"project business-day axis {axis_repr}"
                 )
+        axis_len = len(pd.date_range(axis_start, axis_end, freq="B"))
+        if self.evaluation.eval_start_tick >= axis_len:
+            raise ValueError(
+                f"Evaluation eval_start_tick ({self.evaluation.eval_start_tick}) must be < "
+                f"project business-day axis length ({axis_len})"
+            )
         return self
 
     # Untyped sections (to be typed in subsequent milestones)

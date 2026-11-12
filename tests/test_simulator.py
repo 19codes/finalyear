@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Callable, Iterable
+from collections.abc import Iterable
 from pathlib import Path
 from typing import cast
 
@@ -13,62 +13,7 @@ import pytest
 
 from driftcl.config import DataConfig, SimulatorConfig
 from driftcl.simulator import DemandObservation, StreamSimulator, TickEvent
-
-
-def assert_truncation_invariance(
-    stream_factory: Callable[[pd.DataFrame], Iterable[TickEvent]],
-    full_df: pd.DataFrame,
-    cut_ticks: list[int],
-) -> None:
-    """Assert that for any cut tick t, events for 0..t are invariant to future changes."""
-    baseline_events = list(stream_factory(full_df))
-    assert baseline_events, "Baseline stream must not be empty"
-
-    for t in cut_ticks:
-        assert 0 <= t < len(baseline_events), f"cut tick {t} out of range"
-        date_t = baseline_events[t].date
-        baseline_bytes = b"".join(e.canonical_bytes() for e in baseline_events[: t + 1])
-
-        # Variant (a): Drop all rows with date > date_t
-        df_a = cast(pd.DataFrame, full_df[pd.to_datetime(full_df["date"]) <= date_t].copy())
-        events_a = list(stream_factory(df_a))
-        bytes_a = b"".join(e.canonical_bytes() for e in events_a[: t + 1])
-        assert bytes_a == baseline_bytes, (
-            f"Variant (a) [dropped future] diverged at cut tick {t} ({date_t})"
-        )
-
-        # Variant (b): Corrupt demand for all rows with date > date_t
-        df_b = full_df.copy()
-        mask_future = pd.to_datetime(df_b["date"]) > date_t
-        df_b.loc[mask_future, "demand"] = df_b.loc[mask_future, "demand"] * 1000 + 99999
-        df_b.loc[mask_future, "demand_net"] = df_b.loc[mask_future, "demand_net"] * 1000 + 99999
-        events_b = list(stream_factory(df_b))
-        bytes_b = b"".join(e.canonical_bytes() for e in events_b[: t + 1])
-        assert bytes_b == baseline_bytes, (
-            f"Variant (b) [corrupted future] diverged at cut tick {t} ({date_t})"
-        )
-
-        # Variant (c): Introduce phantom series that exists only for date > date_t
-        future_dates = [
-            d for d in pd.to_datetime(full_df["date"]).unique() if pd.Timestamp(d) > date_t
-        ]
-        if future_dates:
-            phantom_rows = [
-                {
-                    "category": "Phantom_Cat",
-                    "warehouse": "Phantom_Whse",
-                    "date": pd.Timestamp(fd),
-                    "demand": 777,
-                    "demand_net": 777,
-                }
-                for fd in sorted(future_dates)
-            ]
-            df_c = pd.concat([full_df, pd.DataFrame(phantom_rows)], ignore_index=True)
-            events_c = list(stream_factory(df_c))
-            bytes_c = b"".join(e.canonical_bytes() for e in events_c[: t + 1])
-            assert bytes_c == baseline_bytes, (
-                f"Variant (c) [phantom future series] diverged at cut tick {t} ({date_t})"
-            )
+from tests.helpers import assert_truncation_invariance
 
 
 def _make_synthetic_df(
