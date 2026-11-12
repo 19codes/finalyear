@@ -153,6 +153,8 @@ def test_evaluation_config_defaults_and_validation() -> None:
     assert cfg.evaluation.min_eval_days == 1
     assert cfg.evaluation.mase_seasonal_period == 5
     assert cfg.evaluation.mase_warmup_days == 60
+    assert cfg.evaluation.eval_start_tick == 261
+    assert cfg.evaluation.d013_trailing_zero_days == 30
 
     cfg_none_warmup = EvaluationConfig(mase_warmup_days=None)
     assert cfg_none_warmup.mase_warmup_days is None
@@ -165,3 +167,13 @@ def test_evaluation_config_defaults_and_validation() -> None:
         EvaluationConfig(min_history_days=5, mase_seasonal_period=5)
     with pytest.raises(ValidationError, match="mase_warmup_days"):
         EvaluationConfig(mase_warmup_days=5, mase_seasonal_period=5)
+    with pytest.raises(ValidationError, match="eval_start_tick"):
+        EvaluationConfig(eval_start_tick=-1)
+    with pytest.raises(ValidationError, match="d013_trailing_zero_days"):
+        EvaluationConfig(d013_trailing_zero_days=0)
+
+    data_cfg = DataConfig(window_start="2012-01-01", window_end="2016-12-31")
+    valid_boundary = ProjectConfig(data=data_cfg, evaluation=EvaluationConfig(eval_start_tick=1304))
+    assert valid_boundary.evaluation.eval_start_tick == 1304
+    with pytest.raises(ValidationError, match="eval_start_tick"):
+        ProjectConfig(data=data_cfg, evaluation=EvaluationConfig(eval_start_tick=1305))

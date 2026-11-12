@@ -20,6 +20,8 @@ evaluation:
   min_eval_days: 1            # min unmasked eval points for WAPE & MASE
   mase_seasonal_period: 5     # D-003: weekly lag on Mon-Fri business-day axis
   mase_warmup_days: 60        # frozen trailing pre-eval window for MASE denominator (null = all pre-eval)
+  eval_start_tick: 261        # D-017: 2013-01-01 after full 2012 cycle (261 bdays; 1,044 eval ticks = 80.0%)
+  d013_trailing_zero_days: 30 # D-013: diagnostic caller-mask threshold (trailing zeros > 30 bdays)
 reference_model:
   refresh_every_days: 90      # quarterly; frozen between refreshes
   holiday_window_days: 3      # lead/lag around each holiday
