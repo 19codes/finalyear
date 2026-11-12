@@ -15,6 +15,11 @@ simulator:
   cohort: all                 # all | core | extended | sparse
   start_date: null            # optional YYYY-MM-DD
   end_date: null              # optional YYYY-MM-DD
+evaluation:
+  min_history_days: 60        # Rule 22 / §12 #26: min pre-eval history for WAPE & MASE
+  min_eval_days: 1            # min unmasked eval points for WAPE & MASE
+  mase_seasonal_period: 5     # D-003: weekly lag on Mon-Fri business-day axis
+  mase_warmup_days: 60        # frozen trailing pre-eval window for MASE denominator (null = all pre-eval)
 reference_model:
   refresh_every_days: 90      # quarterly; frozen between refreshes
   holiday_window_days: 3      # lead/lag around each holiday

@@ -78,17 +78,45 @@ class SimulatorConfig(BaseModel):
         return self
 
 
+class EvaluationConfig(BaseModel):
+    """Configuration for evaluation metrics, minimum-history exclusions, and MASE scaling."""
+
+    min_history_days: int = 60
+    min_eval_days: int = 1
+    mase_seasonal_period: int = 5
+    mase_warmup_days: int | None = 60
+
+    @model_validator(mode="after")
+    def validate_thresholds(self) -> Self:
+        if self.mase_seasonal_period < 1:
+            raise ValueError(f"mase_seasonal_period must be >= 1, got {self.mase_seasonal_period}")
+        if self.min_eval_days < 1:
+            raise ValueError(f"min_eval_days must be >= 1, got {self.min_eval_days}")
+        if self.min_history_days <= self.mase_seasonal_period:
+            raise ValueError(
+                f"min_history_days ({self.min_history_days}) must be > "
+                f"mase_seasonal_period ({self.mase_seasonal_period})"
+            )
+        if self.mase_warmup_days is not None and self.mase_warmup_days <= self.mase_seasonal_period:
+            raise ValueError(
+                f"mase_warmup_days ({self.mase_warmup_days}) must be > "
+                f"mase_seasonal_period ({self.mase_seasonal_period})"
+            )
+        return self
+
+
 class ProjectConfig(BaseModel):
     """Root configuration object loaded from configs/project.yaml.
 
-    Paths, data, and simulator sections are strictly typed. Other sections are preserved as dicts
-    until their respective milestones.
+    Paths, data, simulator, and evaluation sections are strictly typed. Other sections are
+    preserved as dicts until their respective milestones.
     """
 
     seed: int = 42
     paths: PathsConfig = Field(default_factory=PathsConfig)
     data: DataConfig = Field(default_factory=DataConfig)
     simulator: SimulatorConfig = Field(default_factory=SimulatorConfig)
+    evaluation: EvaluationConfig = Field(default_factory=EvaluationConfig)
 
     @model_validator(mode="after")
     def validate_simulator_against_data(self) -> Self:

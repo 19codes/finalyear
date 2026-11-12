@@ -6,7 +6,14 @@ import pandas as pd
 import pytest
 from pydantic import ValidationError
 
-from driftcl.config import DataConfig, PathsConfig, ProjectConfig, SimulatorConfig, load_config
+from driftcl.config import (
+    DataConfig,
+    EvaluationConfig,
+    PathsConfig,
+    ProjectConfig,
+    SimulatorConfig,
+    load_config,
+)
 
 
 def test_load_config_default() -> None:
@@ -137,3 +144,24 @@ def test_simulator_config_rejects_opposite_axis_boundaries() -> None:
         ProjectConfig(data=data, simulator=SimulatorConfig(start_date="2017-01-02"))
     with pytest.raises(ValidationError, match="outside project business-day axis"):
         ProjectConfig(data=data, simulator=SimulatorConfig(end_date="2011-12-30"))
+
+
+def test_evaluation_config_defaults_and_validation() -> None:
+    cfg = load_config()
+    assert isinstance(cfg.evaluation, EvaluationConfig)
+    assert cfg.evaluation.min_history_days == 60
+    assert cfg.evaluation.min_eval_days == 1
+    assert cfg.evaluation.mase_seasonal_period == 5
+    assert cfg.evaluation.mase_warmup_days == 60
+
+    cfg_none_warmup = EvaluationConfig(mase_warmup_days=None)
+    assert cfg_none_warmup.mase_warmup_days is None
+
+    with pytest.raises(ValidationError, match="mase_seasonal_period"):
+        EvaluationConfig(mase_seasonal_period=0)
+    with pytest.raises(ValidationError, match="min_eval_days"):
+        EvaluationConfig(min_eval_days=0)
+    with pytest.raises(ValidationError, match="min_history_days"):
+        EvaluationConfig(min_history_days=5, mase_seasonal_period=5)
+    with pytest.raises(ValidationError, match="mase_warmup_days"):
+        EvaluationConfig(mase_warmup_days=5, mase_seasonal_period=5)
