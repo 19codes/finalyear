@@ -3,37 +3,36 @@
 Updated by the /session-handoff workflow at the end of every session. Read this first every session.
 
 ## Current milestone
-M2 — Stream simulator in logical time (Status: Slice 1 walking skeleton completed and verified)
+M3 — Metrics + three simple baselines (Status: Slice 1 metrics module implemented and verified on branch `m3/metrics`, uncommitted)
 
 ## Completed
 - Milestone M0 completed (repo initialized, environment verified with all checks passed, pre-commit installed, smoke tests passing)
-- Decisions recorded in docs/DECISIONS.md: D-001 through D-015 (including D-014 simulator contract & pure emitter, D-015 proposed h=1 forecast horizon)
-- Spec issues recorded in docs/SPEC_ISSUES.md: entries 1 through 17 (including #16 unstated forecast horizon and #17 per-record advance vs business-day tick)
+- Decisions recorded in docs/DECISIONS.md: D-001 through D-016 (D-015 remains proposed; D-016 accepted for evaluation metrics, frozen lag-5 MASE scale, exclusions, and cohort aggregation)
+- Spec issues recorded in docs/SPEC_ISSUES.md: entries 1 through 19 (including #18 metric formulas/thresholds/aggregation and #19 standardized lag-5 MASE denominator vs M5)
 - Raw dataset profiled and documented in docs/DATA_PROFILE.md (including Section 7 updated with business-day active tier shift explanation)
 - Milestone M1 completed and verified:
   - `src/driftcl/data/loader.py`: `load_and_clean_csv`, `clean_demand_dataframe`, `parse_order_demand`, `CleaningReport`, `MissingDateSeriesReport`
   - `src/driftcl/data/series.py`: `roll_weekend_to_business_day` (Sat +2, Sun +1), `aggregate_series_daily`, `compute_series_metadata`, `build_series_tables`, `save_series_tables`
   - `scripts/build_series.py` CLI generating full audit report matching pure-Python cross-check exactly
   - Parquet generation: `data/processed/series.parquet` (114,897 rows, 1,305 business days) and `series_meta.parquet` (94 series: 41 core, 22 extended, 31 sparse)
-- Milestone M2 Slice 1 completed and verified:
+- Milestone M2 Slice 1 completed and merged to `main` (PR #3):
   - `src/driftcl/config.py`: typed `SimulatorConfig` (`cohort`, `start_date`, `end_date`), validation rules in `ProjectConfig` enforcing cohort in `{"all", "core", "extended", "sparse"}`, `end_date >= start_date`, and date boundaries within `[axis_start, axis_end]`.
   - `src/driftcl/simulator/stream.py`: `DemandObservation`, `TickEvent` with canonical byte encoding, `StreamSimulator` forward-only pure emitter (`Iterator[TickEvent]`).
-  - Construction-time input validation: required columns, no weekends, out-of-axis date count bounds check `[data.axis_start, data.axis_end]`, simulation window bounds & non-empty business-day range check, non-empty cohort match check, no duplicate (date, series) tuples, per-series contiguity across business days.
-  - Deterministic internal stable sort by `["date", "warehouse", "category"]`.
-  - Absolute tick indexing relative to global `data.axis_start` (tick 0 = 2012-01-02).
-  - Empty tick emission (`records=()`) for calendar business days with no active demand.
-  - Single-pass exhaustion protection: second iteration raises `RuntimeError`.
-  - `tests/test_simulator.py`: reusable `assert_truncation_invariance` helper, mutation proof passing deliberately leaky stream factory, golden SHA-256 computed strictly from plain-Python loops, chronological ordering, sub-window absolute tick indexing, empty ticks, input validation (out-of-axis counts, simulation window outside axis, no-business-day window, missing meta, missing tier column, cohort matching no series, missing parquet file), first appearance without pre-announcement, weekend suppression, exhaustion / `has_next()` / second iteration, synthetic cohort filtering, and real Parquet integration test anchored via `Path(__file__)` matching direct pyarrow totals (1,305 ticks, 94 unique series, 114,897 records, 5,096,047,278 net demand sum; 41 core [53,437 records] / 22 extended [28,662 records] / 31 sparse [32,798 records]).
-  - Targeted broken-test demonstrations executed and restored across all core invariants and guards.
-  - 72 tests total: 22 `test_series.py` + 13 `test_config.py` + 17 `test_loader.py` + 18 `test_simulator.py` + 2 `test_smoke.py`, all passing.
-  - Quality checks all clean: `ruff check` (0 errors), `ruff format` (clean), `pyright` (0 errors), `pytest` (72 passed).
+  - `tests/test_simulator.py`: truncation invariance, golden SHA-256, chronological ordering, sub-window absolute tick indexing, empty ticks, input validation, exhaustion, synthetic cohort filtering, and real Parquet integration test.
+- Milestone M3 Slice 1 implemented and verified on branch `m3/metrics` (uncommitted):
+  - `configs/project.yaml` & `src/driftcl/config.py`: typed `EvaluationConfig` (`min_history_days: 60`, `min_eval_days: 1`, `mase_seasonal_period: 5`, `mase_warmup_days: 60`) with cross-field validation.
+  - `src/driftcl/evaluation/metrics.py` & `__init__.py`: `mae`, `rmse`, `wape` (unitless ratio), `compute_mase_scale` (frozen lag-5 pre-eval window ending strictly before `t0` from series' first record per D-012), `mase`, `SeriesEvalInput`, `SeriesMetrics`, `CohortMetrics`, `evaluate_series`, `evaluate_cohort` (per-series first, pooled + macro aggregates, caller masking/flagging without hard-coding D-013, and exclusion count accounting).
+  - `tests/test_metrics.py` & `tests/test_config.py`: hand-computed expected values with `pytest.approx`, zero-denominator `NaN` rules, `ValueError` validation checks, minimum-history/eval exclusions, masking, no-future-leakage scale check, and 13 one-at-a-time fault-injection mutations demonstrated and restored.
+  - Fix-up: deduplicated `test_evaluation_config_defaults_and_validation`, added `tiers` str/bytes and unmatched-tier guards, moved `include=False` check before validation (`n_eval=0`), and verified 7 additional fix-up mutations.
+  - 89 tests total (`grep -c "^def test_"`): 22 `test_series.py` + 18 `test_simulator.py` + 17 `test_loader.py` + 16 `test_metrics.py` + 14 `test_config.py` + 2 `test_smoke.py`, all passing.
+  - Quality checks all clean: `ruff check .` (0 errors), `ruff format --check .` (clean), `pyright` (0 errors), `pytest -q` (89 passed).
 
 ## In progress / resume point
-- Milestone M2 Slice 1 (including fix-ups) is fully implemented and verified on branch `m2/stream-simulator`.
-- M2 slice 1 ready to commit on m2/stream-simulator; next: PR and merge, then M3.
+- Milestone M3 Slice 1 (`m3/metrics` branch) is implemented and verified, awaiting user review/commit (uncommitted per instructions).
+- Next after review/commit: M3 Slice 2 (three simple baselines: static, full-retrain, naive-retrain on the simulator + MLflow logging).
 
 ## Failing or skipped tests
-- (none) — all 72 tests pass green.
+- (none) — all 89 tests pass green.
 
 ## Experiments
 | Date | MLflow run id | Config | Seeds | One-line takeaway |
@@ -47,9 +46,9 @@ M2 — Stream simulator in logical time (Status: Slice 1 walking skeleton comple
 - Extreme return day (Category_028 x Whse_A, -107,497): check outlier handling for drift in M5
 
 ## Next 3 actions
-1. Review and commit M2 Slice 1 changes on branch `m2/stream-simulator` and merge to `main`
-2. Plan Milestone M3 (MAE/RMSE/WAPE/MASE metrics + static, full-retrain, naive-retrain baselines)
-3. Confirm D-015 forecast horizon assumption (`h = 1 business day`) with the team
+1. Review and commit Milestone M3 Slice 1 changes on branch `m3/metrics` and merge to `main`
+2. Confirm D-015 forecast horizon assumption (`h = 1 business day`) with the team
+3. Plan Milestone M3 Slice 2 (static, full-retrain, naive-retrain baselines + MLflow logging)
 
 ## Team roles (spec Sec 10)
 | Person | Role | Owns milestones |
