@@ -700,6 +700,8 @@ def test_forecaster_validation_errors_and_tier_guards() -> None:
 
     sparse_report = score_forecast_result(res, sparse_only_meta, eval_cfg, primary_tier="sparse")
     assert set(sparse_report.by_tier.keys()) == {"sparse", "all"}
+    assert sparse_report.meta_series_not_streamed == (("Cat_Absent", "W2"),)
+    assert score_forecast_result(res, None, eval_cfg).meta_series_not_streamed == ()
 
 
 # 7. Edge cases: eval_start_tick = 0 & trailing post-stream forecast excluded from table/hash
@@ -1198,3 +1200,4 @@ def test_real_parquet_harness_integration() -> None:
         assert max(m.trailing_zero_days for m in rep.masked_series) == expected_d013_max_trailing
         actual_masked = {m.series_id: m.trailing_zero_days for m in rep.masked_series}
         assert actual_masked == expected_masked_from_meta
+        assert rep.meta_series_not_streamed == ()

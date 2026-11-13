@@ -201,6 +201,7 @@ class EvaluationReport:
     primary_tier: str
     by_tier: dict[str, TierReport]
     masked_series: tuple[MaskedSeriesInfo, ...]
+    meta_series_not_streamed: tuple[SeriesKey, ...] = ()
 
 
 def run_stream_evaluation(
@@ -513,11 +514,22 @@ def score_forecast_result(
             t for t in present_tiers if t not in TIER_ORDER
         )
         resolved_primary = "core" if primary_tier is None else primary_tier
+        streamed_series = set(forecast_result.first_seen_tick)
+        meta_keys = {
+            (str(cat), str(whse))
+            for cat, whse in zip(
+                series_meta_df["category"],
+                series_meta_df["warehouse"],
+                strict=True,
+            )
+        }
+        meta_not_streamed = tuple(sorted(meta_keys - streamed_series))
     else:
         masked_inputs = list(unmasked_inputs)
         masked_info = []
         ordered_tiers = []
         resolved_primary = "all" if primary_tier is None else primary_tier
+        meta_not_streamed = ()
 
     by_tier: dict[str, TierReport] = {}
     for tier_name in ordered_tiers:
@@ -549,6 +561,7 @@ def score_forecast_result(
         primary_tier=resolved_primary,
         by_tier=by_tier,
         masked_series=tuple(masked_info),
+        meta_series_not_streamed=meta_not_streamed,
     )
 
 
