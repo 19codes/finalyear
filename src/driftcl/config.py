@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, Self, cast
+from typing import Any, Literal, Self, cast
 
 import pandas as pd
 import yaml
@@ -113,11 +113,131 @@ class EvaluationConfig(BaseModel):
         return self
 
 
+class ModelConfig(BaseModel):
+    """D-004 provisional / D-018 shared-backbone neural forecaster architecture and budget."""
+
+    lag_window: int = 20
+    series_embed_dim: int = 8
+    hidden_dims: tuple[int, ...] = (32, 16)
+    dropout: float = 0.0
+    max_series_capacity: int = 128
+    loss: Literal["l1"] = "l1"
+    learning_rate: float = 0.001
+    weight_decay: float = 0.0001
+    epochs: int = 15
+    batch_size: int = 1024
+
+    @model_validator(mode="after")
+    def _validate_model_config(self) -> Self:
+        if self.lag_window <= 0:
+            raise ValueError(f"Model lag_window ({self.lag_window}) must be > 0")
+        if self.series_embed_dim <= 0:
+            raise ValueError(f"Model series_embed_dim ({self.series_embed_dim}) must be > 0")
+        if not self.hidden_dims or any(dim <= 0 for dim in self.hidden_dims):
+            raise ValueError(f"Model hidden_dims ({self.hidden_dims}) must be non-empty and > 0")
+        if not (0.0 <= self.dropout < 1.0):
+            raise ValueError(f"Model dropout ({self.dropout}) must satisfy 0.0 <= dropout < 1.0")
+        if self.max_series_capacity <= 0:
+            raise ValueError(f"Model max_series_capacity ({self.max_series_capacity}) must be > 0")
+        if self.learning_rate <= 0.0:
+            raise ValueError(f"Model learning_rate ({self.learning_rate}) must be > 0.0")
+        if self.weight_decay < 0.0:
+            raise ValueError(f"Model weight_decay ({self.weight_decay}) must be >= 0.0")
+        if self.epochs <= 0:
+            raise ValueError(f"Model epochs ({self.epochs}) must be > 0")
+        if self.batch_size <= 0:
+            raise ValueError(f"Model batch_size ({self.batch_size}) must be > 0")
+        return self
+
+
+class BaselinesConfig(BaseModel):
+    """D-018 schedule and derived recent-target window for M3 neural baselines."""
+
+    retrain_every_days: int = 20
+
+    @property
+    def naive_window_days(self) -> int:
+        """Derived recent-target window length W = retrain_every_days (D-018 #4)."""
+        return self.retrain_every_days
+
+    @model_validator(mode="after")
+    def _validate_baselines_config(self) -> Self:
+        if self.retrain_every_days <= 0:
+            raise ValueError(
+                f"Baselines retrain_every_days ({self.retrain_every_days}) must be > 0"
+            )
+        return self
+
+
+class SelectionConfigItem(BaseModel):
+    """Single architecture/training candidate in the D-004 pre-registered warm-up grid."""
+
+    hidden_dims: tuple[int, ...]
+    dropout: float
+    learning_rate: float
+
+    @model_validator(mode="after")
+    def _validate_selection_item(self) -> Self:
+        if not self.hidden_dims or any(dim <= 0 for dim in self.hidden_dims):
+            raise ValueError(
+                f"Selection hidden_dims ({self.hidden_dims}) must be non-empty and > 0"
+            )
+        if not (0.0 <= self.dropout < 1.0):
+            raise ValueError(
+                f"Selection dropout ({self.dropout}) must satisfy 0.0 <= dropout < 1.0"
+            )
+        if self.learning_rate <= 0.0:
+            raise ValueError(f"Selection learning_rate ({self.learning_rate}) must be > 0.0")
+        return self
+
+
+def _default_selection_grid() -> tuple[SelectionConfigItem, ...]:
+    return tuple(
+        SelectionConfigItem(hidden_dims=hd, dropout=drop, learning_rate=lr)
+        for hd in ((32, 16), (64, 32))
+        for drop in (0.0, 0.1)
+        for lr in (0.001, 0.003)
+    )
+
+
+class SelectionConfig(BaseModel):
+    """D-004 / D-018 pre-registered warm-up selection split and grid constraints."""
+
+    train_end_tick: int = 200
+    val_start_tick: int = 201
+    val_end_tick: int = 260
+    seed: int = 42
+    relative_tolerance: float = 0.02
+    grid: tuple[SelectionConfigItem, ...] = Field(default_factory=_default_selection_grid)
+
+    @model_validator(mode="after")
+    def _validate_selection_config(self) -> Self:
+        if self.train_end_tick < 0:
+            raise ValueError(f"Selection train_end_tick ({self.train_end_tick}) must be >= 0")
+        if self.val_start_tick <= self.train_end_tick:
+            raise ValueError(
+                f"Selection val_start_tick ({self.val_start_tick}) must be > "
+                f"train_end_tick ({self.train_end_tick})"
+            )
+        if self.val_end_tick < self.val_start_tick:
+            raise ValueError(
+                f"Selection val_end_tick ({self.val_end_tick}) must be >= "
+                f"val_start_tick ({self.val_start_tick})"
+            )
+        if self.relative_tolerance < 0.0:
+            raise ValueError(
+                f"Selection relative_tolerance ({self.relative_tolerance}) must be >= 0.0"
+            )
+        if not (1 <= len(self.grid) <= 8):
+            raise ValueError(f"Selection grid size ({len(self.grid)}) must be between 1 and 8")
+        return self
+
+
 class ProjectConfig(BaseModel):
     """Root configuration object loaded from configs/project.yaml.
 
-    Paths, data, simulator, and evaluation sections are strictly typed. Other sections are
-    preserved as dicts until their respective milestones.
+    Paths, data, simulator, evaluation, model, baselines, and selection sections are strictly typed.
+    Other sections are preserved as dicts until their respective milestones.
     """
 
     seed: int = 42
@@ -125,6 +245,9 @@ class ProjectConfig(BaseModel):
     data: DataConfig = Field(default_factory=DataConfig)
     simulator: SimulatorConfig = Field(default_factory=SimulatorConfig)
     evaluation: EvaluationConfig = Field(default_factory=EvaluationConfig)
+    model: ModelConfig = Field(default_factory=ModelConfig)
+    baselines: BaselinesConfig = Field(default_factory=BaselinesConfig)
+    selection: SelectionConfig = Field(default_factory=SelectionConfig)
 
     @model_validator(mode="after")
     def validate_simulator_against_data(self) -> Self:
@@ -150,6 +273,16 @@ class ProjectConfig(BaseModel):
             raise ValueError(
                 f"Evaluation eval_start_tick ({self.evaluation.eval_start_tick}) must be < "
                 f"project business-day axis length ({axis_len})"
+            )
+        if self.selection.val_end_tick >= self.evaluation.eval_start_tick:
+            raise ValueError(
+                f"Selection val_end_tick ({self.selection.val_end_tick}) must be < "
+                f"evaluation.eval_start_tick ({self.evaluation.eval_start_tick})"
+            )
+        if self.selection.train_end_tick < self.model.lag_window:
+            raise ValueError(
+                f"Selection train_end_tick ({self.selection.train_end_tick}) must be >= "
+                f"model.lag_window ({self.model.lag_window})"
             )
         return self
 

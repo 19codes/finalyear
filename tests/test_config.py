@@ -7,10 +7,14 @@ import pytest
 from pydantic import ValidationError
 
 from driftcl.config import (
+    BaselinesConfig,
     DataConfig,
     EvaluationConfig,
+    ModelConfig,
     PathsConfig,
     ProjectConfig,
+    SelectionConfig,
+    SelectionConfigItem,
     SimulatorConfig,
     load_config,
 )
@@ -177,3 +181,74 @@ def test_evaluation_config_defaults_and_validation() -> None:
     assert valid_boundary.evaluation.eval_start_tick == 1304
     with pytest.raises(ValidationError, match="eval_start_tick"):
         ProjectConfig(data=data_cfg, evaluation=EvaluationConfig(eval_start_tick=1305))
+
+
+def test_model_baselines_selection_config_validation() -> None:
+    cfg = load_config()
+    assert cfg.model.lag_window == 20
+    assert cfg.model.series_embed_dim == 8
+    assert cfg.model.hidden_dims == (32, 16)
+    assert cfg.model.dropout == 0.0
+    assert cfg.model.max_series_capacity == 128
+    assert cfg.model.loss == "l1"
+    assert cfg.model.learning_rate == pytest.approx(0.001)
+    assert cfg.model.weight_decay == pytest.approx(0.0001)
+    assert cfg.model.epochs == 15
+    assert cfg.model.batch_size == 1024
+
+    assert cfg.baselines.retrain_every_days == 20
+    assert cfg.baselines.naive_window_days == 20
+
+    assert cfg.selection.train_end_tick == 200
+    assert cfg.selection.val_start_tick == 201
+    assert cfg.selection.val_end_tick == 260
+    assert cfg.selection.seed == 42
+    assert cfg.selection.relative_tolerance == pytest.approx(0.02)
+    assert len(cfg.selection.grid) == 8
+
+    with pytest.raises(ValidationError, match="lag_window"):
+        ModelConfig(lag_window=0)
+    with pytest.raises(ValidationError, match="hidden_dims"):
+        ModelConfig(hidden_dims=())
+    with pytest.raises(ValidationError, match="hidden_dims"):
+        ModelConfig(hidden_dims=(32, 0))
+    with pytest.raises(ValidationError, match="dropout"):
+        ModelConfig(dropout=1.0)
+    with pytest.raises(ValidationError, match="dropout"):
+        ModelConfig(dropout=-0.1)
+    with pytest.raises(ValidationError):
+        ModelConfig(loss="mse")  # type: ignore[arg-type]
+
+    with pytest.raises(ValidationError, match="retrain_every_days"):
+        BaselinesConfig(retrain_every_days=0)
+
+    valid_item = SelectionConfigItem(hidden_dims=(32, 16), dropout=0.0, learning_rate=0.001)
+    with pytest.raises(ValidationError, match="grid"):
+        SelectionConfig(grid=())
+    with pytest.raises(ValidationError, match="grid"):
+        SelectionConfig(grid=tuple(valid_item for _ in range(9)))
+    with pytest.raises(ValidationError, match="val_start_tick"):
+        SelectionConfig(
+            train_end_tick=200, val_start_tick=200, val_end_tick=260, grid=(valid_item,)
+        )
+    with pytest.raises(ValidationError, match="val_end_tick"):
+        SelectionConfig(
+            train_end_tick=200, val_start_tick=201, val_end_tick=200, grid=(valid_item,)
+        )
+
+    # Cross-field constraints on ProjectConfig
+    with pytest.raises(ValidationError, match="val_end_tick"):
+        ProjectConfig(
+            evaluation=EvaluationConfig(eval_start_tick=260),
+            selection=SelectionConfig(
+                train_end_tick=200, val_start_tick=201, val_end_tick=260, grid=(valid_item,)
+            ),
+        )
+    with pytest.raises(ValidationError, match="train_end_tick"):
+        ProjectConfig(
+            model=ModelConfig(lag_window=25),
+            evaluation=EvaluationConfig(eval_start_tick=261),
+            selection=SelectionConfig(
+                train_end_tick=20, val_start_tick=21, val_end_tick=260, grid=(valid_item,)
+            ),
+        )

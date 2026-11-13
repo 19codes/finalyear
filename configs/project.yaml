@@ -22,6 +22,34 @@ evaluation:
   mase_warmup_days: 60        # frozen trailing pre-eval window for MASE denominator (null = all pre-eval)
   eval_start_tick: 261        # D-017: 2013-01-01 after full 2012 cycle (261 bdays; 1,044 eval ticks = 80.0%)
   d013_trailing_zero_days: 30 # D-013: diagnostic caller-mask threshold (trailing zeros > 30 bdays)
+model:                        # D-004 provisional / D-018 M3 baseline architecture & shared budget
+  lag_window: 20
+  series_embed_dim: 8
+  hidden_dims: [32, 16]
+  dropout: 0.0
+  max_series_capacity: 128
+  loss: l1
+  learning_rate: 0.001
+  weight_decay: 0.0001
+  epochs: 15
+  batch_size: 1024
+baselines:                    # D-018: M3 baseline update schedule (W = retrain_every_days derived)
+  retrain_every_days: 20      # triggered D-018 rule (full-retrain timing at 5 days ~21 min > 10 min)
+selection:                    # D-004 / D-018: pre-registered warm-up selection (ticks 0..260 only)
+  train_end_tick: 200
+  val_start_tick: 201
+  val_end_tick: 260
+  seed: 42
+  relative_tolerance: 0.02
+  grid:
+    - {hidden_dims: [32, 16], dropout: 0.0, learning_rate: 0.001}
+    - {hidden_dims: [32, 16], dropout: 0.0, learning_rate: 0.003}
+    - {hidden_dims: [32, 16], dropout: 0.1, learning_rate: 0.001}
+    - {hidden_dims: [32, 16], dropout: 0.1, learning_rate: 0.003}
+    - {hidden_dims: [64, 32], dropout: 0.0, learning_rate: 0.001}
+    - {hidden_dims: [64, 32], dropout: 0.0, learning_rate: 0.003}
+    - {hidden_dims: [64, 32], dropout: 0.1, learning_rate: 0.001}
+    - {hidden_dims: [64, 32], dropout: 0.1, learning_rate: 0.003}
 reference_model:
   refresh_every_days: 90      # quarterly; frozen between refreshes
   holiday_window_days: 3      # lead/lag around each holiday
