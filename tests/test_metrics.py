@@ -497,7 +497,7 @@ def test_evaluate_cohort_empty_and_duplicate_id() -> None:
     with pytest.raises(ValueError, match="Duplicate series_id"):
         evaluate_cohort([dup, dup])
 
-    with pytest.raises(ValueError, match="tier"):
+    with pytest.raises(ValueError, match="must specify tier when filtering by tiers"):
         evaluate_cohort([dup], tiers={"core"})
 
 
