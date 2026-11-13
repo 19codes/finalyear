@@ -3,12 +3,12 @@
 Updated by the /session-handoff workflow at the end of every session. Read this first every session.
 
 ## Current milestone
-M3 — Metrics + evaluation harness + baselines (Status: Slice 2 evaluation harness and two non-learned reference forecasters implemented and verified on branch `m3/harness`, uncommitted)
+M3 — Metrics + evaluation harness + baselines (Status: Slice 3a committed on branch `m3/baselines` (PR pending review); next: Slice 3b)
 
 ## Completed
 - Milestone M0 completed (repo initialized, environment verified with all checks passed, pre-commit installed, smoke tests passing)
-- Decisions recorded in docs/DECISIONS.md: D-001 through D-017 (D-015 accepted by team agreement relayed by project lead 2026-11-12, supervisor consultation pending; D-014 accepted alongside D-015; D-013 remains open; D-017 evaluation harness protocol and reference forecasters accepted)
-- Spec issues recorded in docs/SPEC_ISSUES.md: entries 1 through 19 (#16 updated to accepted assumption under D-015 pending supervisor consultation)
+- Decisions recorded in docs/DECISIONS.md: D-001 through D-018 (D-013 accepted; D-004 provisional with pre-registered warm-up selection rules; D-015 accepted by team agreement, supervisor pending; D-018 pre-registered M3 baseline protocol accepted (retrain_every_days = 20 after timing rule; 5 evaluation seeds 42..46))
+- Spec issues recorded in docs/SPEC_ISSUES.md: entries 1 through 22 (#20 M3 baseline cadence/window, #21 §6.3.2 full lag windows instead of padding masks for MLP, #22 multi-seed count, resolved by D-018 #8)
 - Raw dataset profiled and documented in docs/DATA_PROFILE.md (including Section 7 updated with business-day active tier shift explanation)
 - Milestone M1 completed and verified:
   - `src/driftcl/data/loader.py`: `load_and_clean_csv`, `clean_demand_dataframe`, `parse_order_demand`, `CleaningReport`, `MissingDateSeriesReport`
@@ -22,20 +22,23 @@ M3 — Metrics + evaluation harness + baselines (Status: Slice 2 evaluation harn
 - Milestone M3 Slice 1 completed and merged to `main` (PR #4, commit `01b80f0`):
   - `src/driftcl/config.py` & `configs/project.yaml`: typed `EvaluationConfig` (`min_history_days: 60`, `min_eval_days: 1`, `mase_seasonal_period: 5`, `mase_warmup_days: 60`) with cross-field validation.
   - `src/driftcl/evaluation/metrics.py` & `__init__.py`: `mae`, `rmse`, `wape` (unitless ratio), `compute_mase_scale` (frozen lag-5 pre-eval window ending strictly before `t0` from series' first record per D-012), `mase`, `SeriesEvalInput`, `SeriesMetrics`, `CohortMetrics`, `evaluate_series`, `evaluate_cohort`.
-- Milestone M3 Slice 2 implemented and verified on branch `m3/harness` (uncommitted):
+- Milestone M3 Slice 2 completed and merged to `main` (PR #5, commit `7af5848`):
   - `configs/project.yaml` & `src/driftcl/config.py`: added `eval_start_tick: 261` (2013-01-01; calendar 2012 warm-up = 261 business days; 1,044 of 1,305 ticks = 80.0% scored, fixed in advance per SPEC_ISSUES #10 / D-017) and `d013_trailing_zero_days: 30`, plus validation against axis length (`eval_start_tick < axis_len`).
   - `src/driftcl/evaluation/harness.py` & `__init__.py`: `Forecaster` protocol (`update`, `predict` reusing `SeriesKey`), `IssuedForecast`, `MaskedSeriesInfo`, `StreamForecastResult`, `TierReport`, `EvaluationReport`, strictly causal Stage 1 loop (`score -> update -> predict`, immediate snapshot & validation, trailing post-stream forecast excluded from table/hash, SHA-256 `canonical_hash`), and Stage 2 side-by-side unmasked (default D-012) vs diagnostic D-013 masked scoring across present tiers + `all` (`build_series_eval_inputs`, `score_forecast_result`, `evaluate_forecaster`).
   - `src/driftcl/baselines/reference.py` & `__init__.py`: `PersistenceForecaster` (`"persistence"`) and `SeasonalNaiveForecaster` (`"seasonal-naive"`, lag 5 with cold-start persistence fallback `buf[-1]`).
-  - `tests/helpers.py`, `tests/test_simulator.py`, `tests/test_config.py`, `tests/test_harness.py`: shared `assert_truncation_invariance` supporting issued-forecast prefix serialization (`issued_bytes_up_to(t)`), leaky forecaster proofs (global-mean + next-day peeking), protocol spy ordering check, hand-computed tiny stream, D-013 side-by-side + strict `>` boundary + `last_date` tests, validation/tier guards, `eval_start_tick=0`, trailing forecast checks, real-Parquet structural integration test, and 11 one-at-a-time fault-injection mutations verified and restored.
-  - 104 tests total: 22 `test_series.py` + 18 `test_simulator.py` + 17 `test_loader.py` + 16 `test_metrics.py` + 14 `test_config.py` + 15 `test_harness.py` + 2 `test_smoke.py`, all passing.
-  - Quality checks all clean: `ruff check .` (0 errors), `ruff format --check .` (clean), `pyright` (0 errors), `pytest -q` (104 passed).
+  - `tests/helpers.py`, `tests/test_simulator.py`, `tests/test_config.py`, `tests/test_harness.py`: 104 tests total passing (`22 test_series.py + 18 test_simulator.py + 17 test_loader.py + 16 test_metrics.py + 14 test_config.py + 15 test_harness.py + 2 test_smoke.py`), `ruff` and `pyright` clean.
 
 ## In progress / resume point
-- Milestone M3 Slice 2 (`m3/harness` branch) is implemented and verified, awaiting user review/commit (uncommitted per instructions).
-- Next after review/commit: M3 Slice 3 (neural baselines static / full-retrain / naive-retrain + MLflow logging on real data).
+- Milestone M3 Slice 3a committed on branch `m3/baselines` (PR pending review):
+  - `src/driftcl/config.py` & `configs/project.yaml`: typed `ModelConfig`, `BaselinesConfig` (`retrain_every_days = 20`, derived `naive_window_days`), `SelectionConfigItem`, `SelectionConfig` with cross-field validation (`len(grid) <= 8`, `val_end_tick < eval_start_tick`, `train_end_tick >= lag_window`).
+  - `src/driftcl/reproducibility.py`: `set_seed`, SHA-256-seeded `make_fit_generator` isolated from global RNG.
+  - `src/driftcl/models/mlp.py`: provisional D-004 `SharedMLPBackbone` + `SharedBackboneForecasterNet` (generator-backed dropout, incremental series embedding + linear heads indexing `max_series_capacity=128`).
+  - `src/driftcl/baselines/neural.py` & `__init__.py`: 7-dim causal `next_date` calendar features, causal contiguous lag windows, frozen per-series `(mean, max(std, 1.0))` scalers on first fit, persistence fallback for unfitted/short-history series, non-negative inference clamp, `BaseMLPForecaster`, and `StaticBaselineForecaster` (`"static"`, single fit at `eval_start_tick - 1`).
+  - `src/driftcl/evaluation/harness.py`, `tests/test_harness.py`, `tests/test_metrics.py`, `tests/test_config.py`, `tests/test_baselines_neural.py`: added `EvaluationReport.meta_series_not_streamed`, tightened `test_metrics.py` regex match, comprehensive numerical/stub/learning/parameter/leaky tests, and 120 tests passing (`15 test_baselines_neural.py + 15 test_config.py + 15 test_harness.py + 17 test_loader.py + 16 test_metrics.py + 22 test_series.py + 18 test_simulator.py + 2 test_smoke.py`).
+- Next after Slice 3a review/commit: M3 Slice 3b (`full-retrain`, `naive-retrain`, D-004 warm-up grid selection, MLflow runner, and first logged runs).
 
 ## Failing or skipped tests
-- (none) — all 104 tests pass green.
+- (none) — 120 tests passing, `ruff` and `pyright` clean.
 
 ## Experiments
 | Date | MLflow run id | Config | Seeds | One-line takeaway |
@@ -48,9 +51,9 @@ M3 — Metrics + evaluation harness + baselines (Status: Slice 2 evaluation harn
 - Extreme return day (Category_028 x Whse_A, -107,497): check outlier handling for drift in M5
 
 ## Next 3 actions
-1. Review and commit Milestone M3 Slice 2 changes on branch `m3/harness` and merge to `main`
-2. Consult supervisor on D-015 (`h = 1 business day`) and novelty framing
-3. Plan Milestone M3 Slice 3 (static, full-retrain, naive-retrain neural baselines + MLflow logging)
+1. Merge the Milestone M3 Slice 3a PR (`m3/baselines`) and start Slice 3b on a new branch
+2. Implement Slice 3b (`full-retrain`, `naive-retrain`, D-004 selection on `0..260`, MLflow runner with safety assertion `fit_count >= 1` after every run)
+3. Run pre-registered `phase=selection` (seed 42) and `phase=evaluation` (5 seeds: 42..46) MLflow experiments under `retrain_every_days = 20`
 
 ## Team roles (spec Sec 10)
 | Person | Role | Owns milestones |
