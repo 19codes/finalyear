@@ -1,0 +1,29 @@
+model:
+  lag_window: 20
+  series_embed_dim: 8
+  hidden_dims:
+  - 32
+  - 16
+  dropout: 0.1
+  max_series_capacity: 128
+  loss: l1
+  learning_rate: 0.003
+  weight_decay: 0.0001
+  epochs: 15
+  batch_size: 1024
+selection_metadata:
+  seed: 42
+  param_count: 4880
+  val_core_macro_mase: 0.6521352214421169
+  evaluated_candidates: 8
+  mlflow_run_id: d015bb02e69f4b4f8a364e780fdff601
+  git_sha: 7777d81f28c2a33a69fbf172172752f626ea55c9
+  candidate_run_ids:
+  - f519154390944864a6f5038ec0007b7d
+  - e395c31057ac4510939225baf99450c4
+  - 3ddfa386a26945d89b1bd15cbfbf5337
+  - d015bb02e69f4b4f8a364e780fdff601
+  - 81728c4c28df4bca9aa26af782c8be64
+  - 87a9a7de772d4a6d83cf29612cf71dd3
+  - 8f50a116d9a4480f879d2c3a93e9724f
+  - d6242dc2290e43349cdc383dda29d8fe

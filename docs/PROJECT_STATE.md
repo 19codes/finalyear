@@ -3,7 +3,7 @@
 Updated by the /session-handoff workflow at the end of every session. Read this first every session.
 
 ## Current milestone
-M3 — Metrics + evaluation harness + baselines (Status: Slice 3a merged to main via PR #7, commit `78d3446`; Slice 3b implemented on branch `m3/baselines-3b`; next: PR review & merge)
+M3 — Metrics + evaluation harness + baselines (Status: Slices 3a and 3b merged to main via PR #7 and PR #8; D-004 selection completed and configs/selected_model.yaml committed; evaluation sweep pending)
 
 ## Completed
 - Milestone M0 completed (repo initialized, environment verified with all checks passed, pre-commit installed, smoke tests passing)
@@ -33,16 +33,25 @@ M3 — Metrics + evaluation harness + baselines (Status: Slice 3a merged to main
   - `src/driftcl/models/mlp.py`: `SharedMLPBackbone` + `SharedBackboneForecasterNet`.
   - `src/driftcl/baselines/neural.py`: causal calendar features, causal lag windows, frozen per-series scalers, persistence fallback, non-negative clamp, `BaseMLPForecaster`, and `StaticBaselineForecaster`.
   - 120 tests total passing, `ruff` and `pyright` clean.
-
-## In progress / resume point
-- Milestone M3 Slice 3b implemented on branch `m3/baselines-3b`:
+- Milestone M3 Slice 3b completed and merged to `main` (PR #8):
   - `src/driftcl/baselines/neural.py`: pure function `is_retrain_tick(tick, eval_start_tick, cadence)`, `retrain_ticks(eval_start_tick, cadence, last_tick)`, `FullRetrainBaselineForecaster` (`"full-retrain"`, fresh init per retrain tick), `NaiveRetrainBaselineForecaster` (`"naive-retrain"`, warm start, fresh AdamW, window W=20), coverage counters `neural_forecast_count` and `fallback_forecast_count`.
   - `src/driftcl/baselines/selection.py`: D-004 warm-up selection runner `run_selection` (ticks 0..260, train 0..200, val 201..260, <= 8 configs, core macro-MASE, <= 1.02x float-safe tolerance inclusive, parameter count tie-breaker, NaN raises, MLflow candidate logging to `driftcl-selection`, `--out` writes only to given path).
   - `src/driftcl/evaluation/mlflow_logger.py`: standardized `log_evaluation_report` (`driftcl-selection` and `driftcl-evaluation`, tag `phase`, tag `git_clean`, custom `artifact_dir` support, forecast coverage metrics, flattened config params, `forecasts.parquet` with `category` and `warehouse` columns, `masked_series.json`, `resolved_config.yaml`, safety assertion `fit_count >= 1`).
   - `scripts/run_baseline.py`: CLI (`--mode selection|evaluate`), with injectable repo-state provider refusing `--mode evaluate` unless `selected_model.yaml` exists, is committed, and git tree is clean; required `--out` in selection mode; evaluate mode passes selected model config to logger.
   - `scripts/summarize_runs.py`: reads finished MLflow runs only, verifies seed and sha consistency (exits non-zero on duplicates/mismatches), formats mean +/- std table across seeds for core tier with run IDs, displays N Runs and aggregation labels, core count from logged metric.
-  - All test suites passing, `ruff` and `pyright` clean.
-- Next after Slice 3b review: execute real selection run (`phase=selection`), commit `configs/selected_model.yaml`, and run evaluation sweep (`phase=evaluation`).
+  - Tests: 200 collected test items (172 test functions) across 12 files, root artifact guard, ruff and pyright clean.
+- Milestone M3 D-004 warm-up selection completed (2026-11-15; run from clean main commit `7777d81f28c2a33a69fbf172172752f626ea55c9`; outcome committed as `configs/selected_model.yaml` in commit `b3efd8c`):
+  - Pre-registered warm-up grid evaluated on ticks 0..260 (train 0..200, val 201..260, seed 42, relative tolerance 0.02).
+  - Selected winner: candidate 3 (`hidden_dims = [32, 16]`, `dropout = 0.1`, `learning_rate = 0.003`, 4,880 parameters, run ID `d015bb02e69f4b4f8a364e780fdff601`), committed in `configs/selected_model.yaml`.
+  - Untracked, git-ignored processed data SHA-256 verified:
+    - `series.parquet`: `91D393FCEE9F5F5CF9F3D2EB0B6D0FF4A0BA60BC33DD548099BE9387AD1708AB`
+    - `series_meta.parquet`: `FE8641EC002DBC7410FB83611FC41E8916F5F7B7F453B801560187381E42F9C1`
+  - Evidence store: repo-root git-ignored `mlflow.db` and `mlartifacts/` (backed up outside the repo on 2026-11-15).
+
+## In progress / resume point
+- Milestone M3 baseline evaluation sweep pending:
+  - Branch `m3/selection-outcome` documents D-004 selection outcome and project state.
+  - Next step: 5-seed evaluation sweep (seeds 42..46 for static, full-retrain, naive-retrain, persistence, seasonal-naive) from a clean committed tree after this branch is merged.
 
 ## Failing or skipped tests
 - (none) — 200 collected test items (172 test functions) across 12 test files, ruff and pyright clean:
@@ -60,8 +69,24 @@ M3 — Metrics + evaluation harness + baselines (Status: Slice 3a merged to main
   - tests/test_smoke.py: 2
 
 ## Experiments
+> [!NOTE]
+> All runs below are validation, warm-up only, used for selection; NOT a headline result.
+> Evidence lives in git-ignored repo-root `mlflow.db` and `mlartifacts/`, backed up outside the repo on 2026-11-15.
+> Processed data in `data/processed/` is untracked and git-ignored. Verified SHA-256:
+> - `series.parquet`: `91D393FCEE9F5F5CF9F3D2EB0B6D0FF4A0BA60BC33DD548099BE9387AD1708AB`
+> - `series_meta.parquet`: `FE8641EC002DBC7410FB83611FC41E8916F5F7B7F453B801560187381E42F9C1`
+> All 8 runs FINISHED, fit_count 1, neural_forecast_share 0.995, selection wall time about 59 seconds (timing, not a result). Seed 42, tolerance 0.02, warm-up ticks 0..260 only (train 0..200, validate 201..260), run from clean main commit `7777d81f28c2a33a69fbf172172752f626ea55c9`.
+
 | Date | MLflow run id | Config | Seeds | One-line takeaway |
 |---|---|---|---|---|
+| 2026-11-15 | `f519154390944864a6f5038ec0007b7d` | cand 0: [32,16], drop=0.0, lr=0.001, 4880 params | 42 | validation, warm-up only, used for selection; NOT a headline result (val core macro-MASE 0.6575, eligible, not selected) |
+| 2026-11-15 | `e395c31057ac4510939225baf99450c4` | cand 1: [32,16], drop=0.0, lr=0.003, 4880 params | 42 | validation, warm-up only, used for selection; NOT a headline result (val core macro-MASE 0.6548, eligible, not selected) |
+| 2026-11-15 | `3ddfa386a26945d89b1bd15cbfbf5337` | cand 2: [32,16], drop=0.1, lr=0.001, 4880 params | 42 | validation, warm-up only, used for selection; NOT a headline result (val core macro-MASE 0.6599, eligible, not selected) |
+| 2026-11-15 | `d015bb02e69f4b4f8a364e780fdff601` | cand 3: [32,16], drop=0.1, lr=0.003, 4880 params | 42 | validation, warm-up only, used for selection; NOT a headline result (val core macro-MASE 0.6521, SELECTED WINNER, committed to configs/selected_model.yaml) |
+| 2026-11-15 | `81728c4c28df4bca9aa26af782c8be64` | cand 4: [64,32], drop=0.0, lr=0.001, 9632 params | 42 | validation, warm-up only, used for selection; NOT a headline result (val core macro-MASE 0.6601, eligible, not selected) |
+| 2026-11-15 | `87a9a7de772d4a6d83cf29612cf71dd3` | cand 5: [64,32], drop=0.0, lr=0.003, 9632 params | 42 | validation, warm-up only, used for selection; NOT a headline result (val core macro-MASE 0.6793, ineligible > 2% tol, not selected) |
+| 2026-11-15 | `8f50a116d9a4480f879d2c3a93e9724f` | cand 6: [64,32], drop=0.1, lr=0.001, 9632 params | 42 | validation, warm-up only, used for selection; NOT a headline result (val core macro-MASE 0.6590, eligible, not selected) |
+| 2026-11-15 | `d6242dc2290e43349cdc383dda29d8fe` | cand 7: [64,32], drop=0.1, lr=0.003, 9632 params | 42 | validation, warm-up only, used for selection; NOT a headline result (val core macro-MASE 0.6614, eligible, not selected) |
 
 ## Open issues / questions for the team
 - Supervisor: confirm novelty framing, that "baseline wins" is an acceptable reported outcome, and confirm D-015 `h = 1 business day` forecast horizon (team agreement relayed 2026-11-12; SPEC_ISSUES #16)
@@ -70,9 +95,9 @@ M3 — Metrics + evaluation harness + baselines (Status: Slice 3a merged to main
 - Extreme return day (Category_028 x Whse_A, -107,497): check outlier handling for drift in M5
 
 ## Next 3 actions
-1. Review Slice 3b code and tests on branch `m3/baselines-3b`
-2. Run selection sweep (`phase=selection`, seed 42) to produce `configs/selected_model.yaml` and commit it with clean working tree
-3. Run evaluation sweep (`phase=evaluation`, 5 seeds 42..46) and summarize runs via `scripts/summarize_runs.py`
+1. Merge branch `m3/selection-outcome` to main
+2. Run 5-seed evaluation sweep (`phase=evaluation`, seeds 42..46 for static, full-retrain, naive-retrain, persistence, seasonal-naive) from clean committed tree
+3. Summarize evaluation runs via `scripts/summarize_runs.py`
 
 ## Team roles (spec Sec 10)
 | Person | Role | Owns milestones |

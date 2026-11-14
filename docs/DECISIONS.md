@@ -28,6 +28,14 @@ Pre-registered selection rules (appended 2026-11-12):
 3. Search budget: at most 8 configurations from a grid declared in `configs/project.yaml` before any run; selection metric = macro MASE on the core tier over the validation window; if two configs are within 2% relative, take the smaller model.
 4. Selection runs are logged as MLflow runs tagged `phase=selection`; evaluation runs tagged `phase=evaluation`.
 5. Review point: confirm or replace by the end of M4. Any later change requires re-running all M3 baselines and is recorded as a new decision.
+Selection outcome (recorded 2026-11-15):
+- Selection run executed on warm-up data only (train ticks 0..200, validate ticks 201..260; seed 42, relative tolerance 0.02) from clean main commit `7777d81f28c2a33a69fbf172172752f626ea55c9`.
+- Selected configuration: candidate 3 (`hidden_dims = [32, 16]`, `dropout = 0.1`, `learning_rate = 0.003`, 4,880 parameters), committed in `configs/selected_model.yaml`.
+- Winning MLflow run ID: `d015bb02e69f4b4f8a364e780fdff601` (experiment `driftcl-selection`, `phase=selection`).
+- Rule applied: smallest parameter count among eligible candidates within 2% relative tolerance of lowest validation core macro-MASE (ties broken by lowest MASE).
+- Tolerance effect: candidate 3 was also the lowest-MASE candidate across the grid, so the 2% relative tolerance did not change the winner.
+- Grid sensitivity: the grid was nearly flat across candidates on this single-seed validation split.
+- Architecture family status: the D-004 architecture family (shared MLP backbone with per-series heads) remains provisional until the end of M4.
 Status: provisional (not closed).
 
 ## D-005 Experiment tracking
