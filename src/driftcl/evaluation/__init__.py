@@ -27,6 +27,7 @@ from driftcl.evaluation.metrics import (
     rmse,
     wape,
 )
+from driftcl.evaluation.mlflow_logger import log_evaluation_report
 
 __all__ = [
     "CohortMetrics",
@@ -44,6 +45,7 @@ __all__ = [
     "evaluate_cohort",
     "evaluate_forecaster",
     "evaluate_series",
+    "log_evaluation_report",
     "mae",
     "mase",
     "rmse",

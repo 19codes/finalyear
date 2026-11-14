@@ -11,7 +11,7 @@ import pandas as pd
 import torch
 import torch.nn as nn
 
-from driftcl.config import EvaluationConfig, ModelConfig
+from driftcl.config import BaselinesConfig, EvaluationConfig, ModelConfig
 from driftcl.evaluation.harness import SeriesKey
 from driftcl.models.mlp import SharedBackboneForecasterNet
 from driftcl.reproducibility import make_fit_generator
@@ -80,6 +80,8 @@ class BaseMLPForecaster:
         self._scalers: dict[SeriesKey, SeriesScaler] = {}
         self._net: SharedBackboneForecasterNet | None = None
         self._fit_count = 0
+        self.neural_forecast_count = 0
+        self.fallback_forecast_count = 0
 
     @property
     def series_to_idx(self) -> dict[SeriesKey, int]:
@@ -288,6 +290,7 @@ class BaseMLPForecaster:
 
         lag_w = self.model_config.lag_window
         cal_feat = build_calendar_features(next_date)
+        is_eval = (self._last_tick + 1) >= self.evaluation_config.eval_start_tick
 
         preds: dict[SeriesKey, float] = {}
         neural_sids: list[SeriesKey] = []
@@ -307,8 +310,12 @@ class BaseMLPForecaster:
                 neural_sids.append(sid)
                 neural_lags.append((raw_lags - scaler.mean) / scaler.scale)
                 neural_sidx.append(idx)
+                if is_eval:
+                    self.neural_forecast_count += 1
             else:
                 preds[sid] = max(0.0, float(self._values[sid][-1]))
+                if is_eval:
+                    self.fallback_forecast_count += 1
 
         if neural_sids:
             assert self._net is not None
@@ -326,6 +333,36 @@ class BaseMLPForecaster:
                 preds[sid] = max(0.0, y_raw)
 
         return preds
+
+
+def is_retrain_tick(tick: int, eval_start_tick: int, cadence: int) -> bool:
+    """Predicate: whether `tick` is a scheduled retraining tick (D-018 #3, #4).
+
+    First retrain is at tick `eval_start_tick - 1` (end of warm-up).
+    Subsequent retrains occur every `cadence` ticks thereafter.
+    """
+    if cadence <= 0:
+        raise ValueError(f"cadence must be > 0, got {cadence}")
+    if eval_start_tick <= 0:
+        raise ValueError(f"eval_start_tick must be >= 1, got {eval_start_tick}")
+    start = eval_start_tick - 1
+    if tick < start:
+        return False
+    return (tick - start) % cadence == 0
+
+
+def retrain_ticks(eval_start_tick: int, cadence: int, last_tick: int) -> tuple[int, ...]:
+    """Calculate the deterministic sequence of retrain ticks (D-018 #3, #4)."""
+    if cadence <= 0:
+        raise ValueError(f"cadence must be > 0, got {cadence}")
+    if eval_start_tick <= 0:
+        raise ValueError(f"eval_start_tick must be >= 1, got {eval_start_tick}")
+    start = eval_start_tick - 1
+    if start > last_tick:
+        return ()
+    return tuple(
+        t for t in range(start, last_tick + 1) if is_retrain_tick(t, eval_start_tick, cadence)
+    )
 
 
 class StaticBaselineForecaster(BaseMLPForecaster):
@@ -348,3 +385,57 @@ class StaticBaselineForecaster(BaseMLPForecaster):
         if not self._has_fitted and event.tick == self._fit_tick:
             self.fit_on_history(fit_tick=event.tick, target_start_tick=0, reset_weights=True)
             self._has_fitted = True
+
+
+class FullRetrainBaselineForecaster(BaseMLPForecaster):
+    """Full-retrain baseline (D-018 #3): periodic fresh retraining on all historical data."""
+
+    def __init__(
+        self,
+        model_config: ModelConfig,
+        evaluation_config: EvaluationConfig,
+        baselines_config: BaselinesConfig,
+        *,
+        seed: int = 42,
+    ) -> None:
+        super().__init__(model_config, evaluation_config, seed=seed, name="full-retrain")
+        self.baselines_config = baselines_config
+
+    def update(self, event: TickEvent) -> None:
+        """Ingest `event` and retrain freshly at scheduled cadence ticks."""
+        super().update(event)
+        cadence = self.baselines_config.retrain_every_days
+        if is_retrain_tick(event.tick, self.evaluation_config.eval_start_tick, cadence):
+            self.fit_on_history(fit_tick=event.tick, target_start_tick=0, reset_weights=True)
+
+
+class NaiveRetrainBaselineForecaster(BaseMLPForecaster):
+    """Naive-retrain baseline (D-018 #4): periodic warm-start on the latest window of data."""
+
+    def __init__(
+        self,
+        model_config: ModelConfig,
+        evaluation_config: EvaluationConfig,
+        baselines_config: BaselinesConfig,
+        *,
+        seed: int = 42,
+    ) -> None:
+        super().__init__(model_config, evaluation_config, seed=seed, name="naive-retrain")
+        self.baselines_config = baselines_config
+        self._prev_fit_tick: int | None = None
+
+    def update(self, event: TickEvent) -> None:
+        """Ingest `event` and retrain via warm-start on recent window at cadence ticks."""
+        super().update(event)
+        cadence = self.baselines_config.retrain_every_days
+        if is_retrain_tick(event.tick, self.evaluation_config.eval_start_tick, cadence):
+            if self._prev_fit_tick is None:
+                self.fit_on_history(fit_tick=event.tick, target_start_tick=0, reset_weights=True)
+            else:
+                target_start_tick = self._prev_fit_tick + 1
+                self.fit_on_history(
+                    fit_tick=event.tick,
+                    target_start_tick=target_start_tick,
+                    reset_weights=False,
+                )
+            self._prev_fit_tick = event.tick

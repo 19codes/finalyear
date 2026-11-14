@@ -3,7 +3,7 @@
 Updated by the /session-handoff workflow at the end of every session. Read this first every session.
 
 ## Current milestone
-M3 — Metrics + evaluation harness + baselines (Status: Slice 3a committed on branch `m3/baselines` (PR pending review); next: Slice 3b)
+M3 — Metrics + evaluation harness + baselines (Status: Slice 3a merged to main via PR #7, commit `78d3446`; Slice 3b implemented on branch `m3/baselines-3b`; next: PR review & merge)
 
 ## Completed
 - Milestone M0 completed (repo initialized, environment verified with all checks passed, pre-commit installed, smoke tests passing)
@@ -27,18 +27,37 @@ M3 — Metrics + evaluation harness + baselines (Status: Slice 3a committed on b
   - `src/driftcl/evaluation/harness.py` & `__init__.py`: `Forecaster` protocol (`update`, `predict` reusing `SeriesKey`), `IssuedForecast`, `MaskedSeriesInfo`, `StreamForecastResult`, `TierReport`, `EvaluationReport`, strictly causal Stage 1 loop (`score -> update -> predict`, immediate snapshot & validation, trailing post-stream forecast excluded from table/hash, SHA-256 `canonical_hash`), and Stage 2 side-by-side unmasked (default D-012) vs diagnostic D-013 masked scoring across present tiers + `all` (`build_series_eval_inputs`, `score_forecast_result`, `evaluate_forecaster`).
   - `src/driftcl/baselines/reference.py` & `__init__.py`: `PersistenceForecaster` (`"persistence"`) and `SeasonalNaiveForecaster` (`"seasonal-naive"`, lag 5 with cold-start persistence fallback `buf[-1]`).
   - `tests/helpers.py`, `tests/test_simulator.py`, `tests/test_config.py`, `tests/test_harness.py`: 104 tests total passing (`22 test_series.py + 18 test_simulator.py + 17 test_loader.py + 16 test_metrics.py + 14 test_config.py + 15 test_harness.py + 2 test_smoke.py`), `ruff` and `pyright` clean.
+- Milestone M3 Slice 3a completed and merged to `main` (PR #7, commit `78d3446`):
+  - `src/driftcl/config.py` & `configs/project.yaml`: typed `ModelConfig`, `BaselinesConfig` (`retrain_every_days = 20`), `SelectionConfigItem`, `SelectionConfig` (`len(grid) <= 8`, `val_end_tick < eval_start_tick`).
+  - `src/driftcl/reproducibility.py`: `set_seed`, isolated `make_fit_generator(seed, fit_count)`.
+  - `src/driftcl/models/mlp.py`: `SharedMLPBackbone` + `SharedBackboneForecasterNet`.
+  - `src/driftcl/baselines/neural.py`: causal calendar features, causal lag windows, frozen per-series scalers, persistence fallback, non-negative clamp, `BaseMLPForecaster`, and `StaticBaselineForecaster`.
+  - 120 tests total passing, `ruff` and `pyright` clean.
 
 ## In progress / resume point
-- Milestone M3 Slice 3a committed on branch `m3/baselines` (PR pending review):
-  - `src/driftcl/config.py` & `configs/project.yaml`: typed `ModelConfig`, `BaselinesConfig` (`retrain_every_days = 20`, derived `naive_window_days`), `SelectionConfigItem`, `SelectionConfig` with cross-field validation (`len(grid) <= 8`, `val_end_tick < eval_start_tick`, `train_end_tick >= lag_window`).
-  - `src/driftcl/reproducibility.py`: `set_seed`, SHA-256-seeded `make_fit_generator` isolated from global RNG.
-  - `src/driftcl/models/mlp.py`: provisional D-004 `SharedMLPBackbone` + `SharedBackboneForecasterNet` (generator-backed dropout, incremental series embedding + linear heads indexing `max_series_capacity=128`).
-  - `src/driftcl/baselines/neural.py` & `__init__.py`: 7-dim causal `next_date` calendar features, causal contiguous lag windows, frozen per-series `(mean, max(std, 1.0))` scalers on first fit, persistence fallback for unfitted/short-history series, non-negative inference clamp, `BaseMLPForecaster`, and `StaticBaselineForecaster` (`"static"`, single fit at `eval_start_tick - 1`).
-  - `src/driftcl/evaluation/harness.py`, `tests/test_harness.py`, `tests/test_metrics.py`, `tests/test_config.py`, `tests/test_baselines_neural.py`: added `EvaluationReport.meta_series_not_streamed`, tightened `test_metrics.py` regex match, comprehensive numerical/stub/learning/parameter/leaky tests, and 120 tests passing (`15 test_baselines_neural.py + 15 test_config.py + 15 test_harness.py + 17 test_loader.py + 16 test_metrics.py + 22 test_series.py + 18 test_simulator.py + 2 test_smoke.py`).
-- Next after Slice 3a review/commit: M3 Slice 3b (`full-retrain`, `naive-retrain`, D-004 warm-up grid selection, MLflow runner, and first logged runs).
+- Milestone M3 Slice 3b implemented on branch `m3/baselines-3b`:
+  - `src/driftcl/baselines/neural.py`: pure function `is_retrain_tick(tick, eval_start_tick, cadence)`, `retrain_ticks(eval_start_tick, cadence, last_tick)`, `FullRetrainBaselineForecaster` (`"full-retrain"`, fresh init per retrain tick), `NaiveRetrainBaselineForecaster` (`"naive-retrain"`, warm start, fresh AdamW, window W=20), coverage counters `neural_forecast_count` and `fallback_forecast_count`.
+  - `src/driftcl/baselines/selection.py`: D-004 warm-up selection runner `run_selection` (ticks 0..260, train 0..200, val 201..260, <= 8 configs, core macro-MASE, <= 1.02x float-safe tolerance inclusive, parameter count tie-breaker, NaN raises, MLflow candidate logging to `driftcl-selection`, `--out` writes only to given path).
+  - `src/driftcl/evaluation/mlflow_logger.py`: standardized `log_evaluation_report` (`driftcl-selection` and `driftcl-evaluation`, tag `phase`, tag `git_clean`, custom `artifact_dir` support, forecast coverage metrics, flattened config params, `forecasts.parquet` with `category` and `warehouse` columns, `masked_series.json`, `resolved_config.yaml`, safety assertion `fit_count >= 1`).
+  - `scripts/run_baseline.py`: CLI (`--mode selection|evaluate`), with injectable repo-state provider refusing `--mode evaluate` unless `selected_model.yaml` exists, is committed, and git tree is clean; required `--out` in selection mode; evaluate mode passes selected model config to logger.
+  - `scripts/summarize_runs.py`: reads finished MLflow runs only, verifies seed and sha consistency (exits non-zero on duplicates/mismatches), formats mean +/- std table across seeds for core tier with run IDs, displays N Runs and aggregation labels, core count from logged metric.
+  - All test suites passing, `ruff` and `pyright` clean.
+- Next after Slice 3b review: execute real selection run (`phase=selection`), commit `configs/selected_model.yaml`, and run evaluation sweep (`phase=evaluation`).
 
 ## Failing or skipped tests
-- (none) — 120 tests passing, `ruff` and `pyright` clean.
+- (none) — 200 collected test items (172 test functions) across 12 test files, ruff and pyright clean:
+  - tests/test_baselines_neural.py: 37 (39 items)
+  - tests/test_series.py: 22
+  - tests/test_run_baseline.py: 14 (20 items)
+  - tests/test_simulator.py: 18
+  - tests/test_loader.py: 17
+  - tests/test_selection.py: 18
+  - tests/test_metrics.py: 16
+  - tests/test_config.py: 15
+  - tests/test_harness.py: 15
+  - tests/test_mlflow_logger.py: 9
+  - tests/test_summarize_runs.py: 9
+  - tests/test_smoke.py: 2
 
 ## Experiments
 | Date | MLflow run id | Config | Seeds | One-line takeaway |
@@ -51,9 +70,9 @@ M3 — Metrics + evaluation harness + baselines (Status: Slice 3a committed on b
 - Extreme return day (Category_028 x Whse_A, -107,497): check outlier handling for drift in M5
 
 ## Next 3 actions
-1. Merge the Milestone M3 Slice 3a PR (`m3/baselines`) and start Slice 3b on a new branch
-2. Implement Slice 3b (`full-retrain`, `naive-retrain`, D-004 selection on `0..260`, MLflow runner with safety assertion `fit_count >= 1` after every run)
-3. Run pre-registered `phase=selection` (seed 42) and `phase=evaluation` (5 seeds: 42..46) MLflow experiments under `retrain_every_days = 20`
+1. Review Slice 3b code and tests on branch `m3/baselines-3b`
+2. Run selection sweep (`phase=selection`, seed 42) to produce `configs/selected_model.yaml` and commit it with clean working tree
+3. Run evaluation sweep (`phase=evaluation`, 5 seeds 42..46) and summarize runs via `scripts/summarize_runs.py`
 
 ## Team roles (spec Sec 10)
 | Person | Role | Owns milestones |
