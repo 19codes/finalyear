@@ -9,17 +9,22 @@ from typing import Any, cast
 
 import numpy as np
 import pandas as pd
+import pyarrow.parquet as pq
 import pytest
 import torch
 
 from driftcl.baselines.neural import (
     CALENDAR_DIM,
     BaseMLPForecaster,
+    FullRetrainBaselineForecaster,
+    NaiveRetrainBaselineForecaster,
     SeriesScaler,
     StaticBaselineForecaster,
+    TrainingWindow,
     build_calendar_features,
+    retrain_ticks,
 )
-from driftcl.config import DataConfig, EvaluationConfig, ModelConfig
+from driftcl.config import BaselinesConfig, DataConfig, EvaluationConfig, ModelConfig, load_config
 from driftcl.evaluation import Forecaster, SeriesKey, evaluate_forecaster, run_stream_evaluation
 from driftcl.models import SharedBackboneForecasterNet, SharedMLPBackbone
 from driftcl.reproducibility import make_fit_generator, set_seed
@@ -722,10 +727,10 @@ def test_leaky_neural_forecasters_fail_truncation() -> None:
 
 # 12. Non-contiguous gap safety: windows spanning gap excluded; predict falls back to persistence
 def test_non_contiguous_gap_safety() -> None:
-    model_cfg = _small_model_cfg(lag_window=3)
+    model_cfg = _small_model_cfg(lag_window=2)
     eval_cfg = EvaluationConfig(
-        eval_start_tick=5,
-        min_history_days=4,
+        eval_start_tick=4,
+        min_history_days=3,
         min_eval_days=1,
         mase_seasonal_period=1,
         mase_warmup_days=None,
@@ -733,10 +738,16 @@ def test_non_contiguous_gap_safety() -> None:
     b_days = pd.date_range("2012-01-02", periods=6, freq="B")
     forecaster = BaseMLPForecaster(model_cfg, eval_cfg, seed=42)
 
-    # Ticks 0, 1, 2
+    # Ticks 0, 1, 2 (target tick 2 has full contiguous window [0, 1])
     for t in (0, 1, 2):
         obs = DemandObservation("Cat_A", "W1", _bday(b_days, t), 10 + t, 10 + t)
         forecaster.update(TickEvent(tick=t, date=_bday(b_days, t), records=(obs,)))
+
+    # Fit on tick 2 (before gap); series gets assigned head and frozen scaler
+    forecaster.fit_on_history(fit_tick=2, target_start_tick=0, reset_weights=True)
+    assert ("Cat_A", "W1") in forecaster.series_to_idx
+    assert ("Cat_A", "W1") in forecaster.scalers
+    assert forecaster.net is not None
 
     # Skip tick 3, feed tick 4 with demand 99
     obs4 = DemandObservation("Cat_A", "W1", _bday(b_days, 4), 99, 99)
@@ -746,10 +757,10 @@ def test_non_contiguous_gap_safety() -> None:
     windows = forecaster.build_training_windows(
         ("Cat_A", "W1"), min_target_tick=0, max_target_tick=4
     )
-    assert len(windows) == 0
+    assert [w.target_tick for w in windows] == [2]
 
-    # Fit on tick 2 (before gap); predicting at tick 4 must fall back to persistence (99.0)
-    forecaster.fit_on_history(fit_tick=2, target_start_tick=0, reset_weights=True)
+    # Predict at tick 4 for tick 5: inference window is non-contiguous
+    # -> falls back to persistence (99.0)
     preds = forecaster.predict(_bday(b_days, 5))
     assert preds[("Cat_A", "W1")] == 99.0
 
@@ -895,3 +906,908 @@ def test_static_baseline_determinism_global_rng_and_seed_sensitivity() -> None:
         eval_cfg,
     )
     assert other_seed.canonical_hash != clean.canonical_hash
+
+
+# 16. Dropout active during fit
+def test_fit_dropout_active_during_training() -> None:
+    df, data_cfg, _ = _build_series_df(
+        {("Cat_A", "W1"): [(t, 10 + 2 * t) for t in range(15)]},
+        num_days=15,
+    )
+    eval_cfg = EvaluationConfig(
+        eval_start_tick=8,
+        min_history_days=6,
+        min_eval_days=1,
+        mase_seasonal_period=1,
+        mase_warmup_days=None,
+    )
+    cfg_drop = _small_model_cfg(lag_window=4, dropout=0.5, epochs=10)
+    forecaster = BaseMLPForecaster(cfg_drop, eval_cfg, seed=42)
+    for ev in StreamSimulator(df, data_config=data_cfg):
+        forecaster.update(ev)
+
+    # First fit sets net.eval() at the end
+    forecaster.fit_on_history(fit_tick=8, reset_weights=True)
+    assert forecaster.net is not None
+    assert forecaster.net.training is False
+
+    training_states_during_fit: list[bool] = []
+    orig_forward = forecaster.net.forward
+
+    def _spy_forward(*args: Any, **kwargs: Any) -> torch.Tensor:
+        assert forecaster.net is not None
+        training_states_during_fit.append(forecaster.net.training)
+        return orig_forward(*args, **kwargs)
+
+    forecaster.net.forward = _spy_forward  # type: ignore[method-assign]
+    forecaster.fit_on_history(fit_tick=12, reset_weights=False)
+
+    assert len(training_states_during_fit) > 0
+    assert all(training_states_during_fit), "net.train() was not active during fit"
+    assert forecaster.net.training is False
+
+
+# 17. Loss is L1Loss
+def test_fit_uses_l1_criterion() -> None:
+    df, data_cfg, _ = _build_series_df(
+        {("Cat_A", "W1"): [(t, 10 + 2 * t) for t in range(10)]},
+        num_days=10,
+    )
+    eval_cfg = EvaluationConfig(
+        eval_start_tick=8,
+        min_history_days=6,
+        min_eval_days=1,
+        mase_seasonal_period=1,
+        mase_warmup_days=None,
+    )
+    forecaster = BaseMLPForecaster(_small_model_cfg(lag_window=4), eval_cfg, seed=42)
+    for ev in StreamSimulator(df, data_config=data_cfg):
+        forecaster.update(ev)
+
+    l1_called = False
+    orig_l1 = torch.nn.L1Loss
+
+    def _spy_l1(*args: Any, **kwargs: Any) -> torch.nn.L1Loss:
+        nonlocal l1_called
+        l1_called = True
+        return orig_l1(*args, **kwargs)
+
+    import driftcl.baselines.neural as neural_mod
+
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(neural_mod.nn, "L1Loss", _spy_l1)
+    try:
+        forecaster.fit_on_history(fit_tick=8, reset_weights=True)
+    finally:
+        monkeypatch.undo()
+
+    assert l1_called, "fit_on_history did not instantiate nn.L1Loss"
+
+
+# 18. Pure function retrain_ticks
+def test_retrain_ticks_pure_function() -> None:
+    ticks_real = retrain_ticks(eval_start_tick=261, cadence=20, last_tick=1304)
+    assert len(ticks_real) == 53
+    assert ticks_real[0] == 260
+    assert ticks_real[1] == 280
+    assert ticks_real[-1] == 1300
+    assert all(t2 - t1 == 20 for t1, t2 in zip(ticks_real[:-1], ticks_real[1:], strict=True))
+
+    ticks_small = retrain_ticks(eval_start_tick=10, cadence=5, last_tick=24)
+    assert ticks_small == (9, 14, 19, 24)
+    assert retrain_ticks(eval_start_tick=10, cadence=5, last_tick=9) == (9,)
+    assert retrain_ticks(eval_start_tick=10, cadence=5, last_tick=8) == ()
+
+    with pytest.raises(ValueError, match="cadence"):
+        retrain_ticks(eval_start_tick=10, cadence=0, last_tick=20)
+    with pytest.raises(ValueError, match="eval_start_tick"):
+        retrain_ticks(eval_start_tick=0, cadence=5, last_tick=20)
+
+
+# 19. Static, full, naive equivalence until first retrain
+def test_static_full_naive_forecast_equivalence_before_first_retrain() -> None:
+    df, data_cfg, _ = _build_series_df(
+        {
+            ("Cat_A", "W1"): [(t, 15 + (t % 7) * 4) for t in range(35)],
+            ("Cat_B", "W1"): [(t, 50 - (t % 5) * 3) for t in range(35)],
+        },
+        num_days=35,
+    )
+    model_cfg = _small_model_cfg(lag_window=4)
+    eval_cfg = EvaluationConfig(
+        eval_start_tick=10,
+        min_history_days=5,
+        min_eval_days=1,
+        mase_seasonal_period=1,
+        mase_warmup_days=None,
+    )
+    baselines_cfg = BaselinesConfig(retrain_every_days=10)
+
+    f_static = StaticBaselineForecaster(model_cfg, eval_cfg, seed=42)
+    f_full = FullRetrainBaselineForecaster(model_cfg, eval_cfg, baselines_cfg, seed=42)
+    f_naive = NaiveRetrainBaselineForecaster(model_cfg, eval_cfg, baselines_cfg, seed=42)
+
+    res_static = run_stream_evaluation(
+        StreamSimulator(df, data_config=data_cfg), f_static, eval_cfg
+    )
+    res_full = run_stream_evaluation(StreamSimulator(df, data_config=data_cfg), f_full, eval_cfg)
+    res_naive = run_stream_evaluation(StreamSimulator(df, data_config=data_cfg), f_naive, eval_cfg)
+
+    bytes_static_pre = res_static.issued_bytes_up_to(18)
+    bytes_full_pre = res_full.issued_bytes_up_to(18)
+    bytes_naive_pre = res_naive.issued_bytes_up_to(18)
+    assert bytes_static_pre == bytes_full_pre == bytes_naive_pre
+
+    sub_static = res_static.forecasts[res_static.forecasts["tick"] <= 19]
+    sub_full = res_full.forecasts[res_full.forecasts["tick"] <= 19]
+    sub_naive = res_naive.forecasts[res_naive.forecasts["tick"] <= 19]
+    assert sub_static.equals(sub_full)
+    assert sub_static.equals(sub_naive)
+
+    # After tick 19 retrain, divergence occurs
+    bytes_static_all = res_static.issued_bytes_up_to(19)
+    bytes_full_all = res_full.issued_bytes_up_to(19)
+    bytes_naive_all = res_naive.issued_bytes_up_to(19)
+    assert bytes_static_all != bytes_full_all
+    assert bytes_static_all != bytes_naive_all
+
+
+# 20. Full-retrain fresh init vs naive warm start
+def test_full_retrain_fresh_init_vs_naive_warm_start() -> None:
+    df, data_cfg, _ = _build_series_df(
+        {("Cat_A", "W1"): [(t, 10 + 3 * t) for t in range(25)]},
+        num_days=25,
+    )
+    model_cfg = _small_model_cfg(lag_window=3)
+    eval_cfg = EvaluationConfig(
+        eval_start_tick=10,
+        min_history_days=5,
+        min_eval_days=1,
+        mase_seasonal_period=1,
+        mase_warmup_days=None,
+    )
+    baselines_cfg = BaselinesConfig(retrain_every_days=10)
+
+    f_full = FullRetrainBaselineForecaster(model_cfg, eval_cfg, baselines_cfg, seed=42)
+    f_naive = NaiveRetrainBaselineForecaster(model_cfg, eval_cfg, baselines_cfg, seed=42)
+
+    events = list(StreamSimulator(df, data_config=data_cfg))
+    for ev in events[:10]:
+        f_full.update(ev)
+        f_naive.update(ev)
+
+    assert f_full.fit_count == 1 and f_naive.fit_count == 1
+    assert f_full.net is not None and f_naive.net is not None
+    snap_full_0 = _snapshot_weights(f_full.net)
+    snap_naive_0 = _snapshot_weights(f_naive.net)
+    assert all(torch.equal(snap_full_0[k], snap_naive_0[k]) for k in snap_full_0)
+
+    for ev in events[10:20]:
+        f_full.update(ev)
+        f_naive.update(ev)
+
+    assert f_full.fit_count == 2 and f_naive.fit_count == 2
+    assert f_full.net is not None and f_naive.net is not None
+    snap_full_1 = _snapshot_weights(f_full.net)
+    snap_naive_1 = _snapshot_weights(f_naive.net)
+    assert any(not torch.equal(snap_full_1[k], snap_naive_1[k]) for k in snap_full_1)
+
+
+# 21. Naive retrain window isolation
+def test_naive_retrain_window_isolation() -> None:
+    df, data_cfg, _ = _build_series_df(
+        {("Cat_A", "W1"): [(t, 10 + 2 * t) for t in range(25)]},
+        num_days=25,
+    )
+    model_cfg = _small_model_cfg(lag_window=3)
+    eval_cfg = EvaluationConfig(
+        eval_start_tick=10,
+        min_history_days=5,
+        min_eval_days=1,
+        mase_seasonal_period=1,
+        mase_warmup_days=None,
+    )
+    baselines_cfg = BaselinesConfig(retrain_every_days=10)
+
+    f_naive = NaiveRetrainBaselineForecaster(model_cfg, eval_cfg, baselines_cfg, seed=42)
+    events = list(StreamSimulator(df, data_config=data_cfg))
+    for ev in events[:20]:
+        f_naive.update(ev)
+
+    windows = f_naive.build_training_windows(
+        ("Cat_A", "W1"), min_target_tick=10, max_target_tick=19
+    )
+    assert len(windows) == 10
+    assert [w.target_tick for w in windows] == list(range(10, 20))
+    assert np.allclose(windows[0].lags, [24.0, 26.0, 28.0])
+
+
+# 22. New series between retrains uses persistence, then gets stable head index
+def test_new_series_between_retrains() -> None:
+    df, data_cfg, b_days = _build_series_df(
+        {
+            ("Cat_A", "W1"): [(t, 10 + t) for t in range(25)],
+            ("Cat_New", "W1"): [(t, 100 + 5 * (t - 12)) for t in range(12, 25)],
+        },
+        num_days=25,
+    )
+    model_cfg = _small_model_cfg(lag_window=3)
+    eval_cfg = EvaluationConfig(
+        eval_start_tick=10,
+        min_history_days=5,
+        min_eval_days=1,
+        mase_seasonal_period=1,
+        mase_warmup_days=None,
+    )
+    baselines_cfg = BaselinesConfig(retrain_every_days=10)
+
+    for forecaster_cls in (FullRetrainBaselineForecaster, NaiveRetrainBaselineForecaster):
+        f = forecaster_cls(model_cfg, eval_cfg, baselines_cfg, seed=42)
+        events = list(StreamSimulator(df, data_config=data_cfg))
+
+        for ev in events[:12]:
+            f.update(ev)
+        assert ("Cat_New", "W1") not in f.series_to_idx
+
+        # Ticks 12..18: persistence fallback
+        for ev in events[12:19]:
+            f.update(ev)
+            nd = _bday(b_days, ev.tick + 1)
+            preds = f.predict(nd)
+            assert ("Cat_New", "W1") not in f.series_to_idx
+            expected_demand = float(100 + 5 * (ev.tick - 12))
+            assert preds[("Cat_New", "W1")] == pytest.approx(expected_demand)
+
+        # Tick 19: retrain incorporates Cat_New
+        f.update(events[19])
+        assert f.fit_count == 2
+        assert f.series_to_idx[("Cat_A", "W1")] == 0
+        assert f.series_to_idx[("Cat_New", "W1")] == 1
+        assert ("Cat_New", "W1") in f.scalers
+        idx_new = f.series_to_idx[("Cat_New", "W1")]
+
+        for ev in events[20:]:
+            f.update(ev)
+        assert f.series_to_idx[("Cat_New", "W1")] == idx_new
+
+
+# 23. Weights are frozen (byte-identical) between retrain ticks for both baselines (G5)
+def test_weights_frozen_between_retrain_ticks_for_both_baselines() -> None:
+    df, data_cfg, _ = _build_series_df(
+        {
+            ("Cat_A", "W1"): [(t, 10 + 2 * t) for t in range(25)],
+            ("Cat_B", "W1"): [(t, 40 - t) for t in range(25)],
+        },
+        num_days=25,
+    )
+    model_cfg = _small_model_cfg(lag_window=3)
+    eval_cfg = EvaluationConfig(
+        eval_start_tick=10,
+        min_history_days=5,
+        min_eval_days=1,
+        mase_seasonal_period=1,
+        mase_warmup_days=None,
+    )
+    baselines_cfg = BaselinesConfig(retrain_every_days=10)
+
+    for forecaster_cls in (FullRetrainBaselineForecaster, NaiveRetrainBaselineForecaster):
+        f = forecaster_cls(model_cfg, eval_cfg, baselines_cfg, seed=42)
+        weights_at_tick: dict[int, dict[str, torch.Tensor]] = {}
+        for ev in StreamSimulator(df, data_config=data_cfg):
+            f.update(ev)
+            if ev.tick in (9, 10, 14, 18, 19):
+                assert f.net is not None
+                weights_at_tick[ev.tick] = _snapshot_weights(f.net)
+            if ev.tick == 19:
+                break
+
+        # Between retrain ticks 9 and 19 (e.g. ticks 10, 14, 18),
+        # weights must be byte-identical to tick 9
+        w_9 = weights_at_tick[9]
+        for t in (10, 14, 18):
+            w_t = weights_at_tick[t]
+            for k in w_9:
+                assert torch.equal(w_9[k], w_t[k]), (
+                    f"Weights changed at non-retrain tick {t} for key {k} in {forecaster_cls}"
+                )
+
+        # At retrain tick 19, weights must have updated (differ from tick 9)
+        w_19 = weights_at_tick[19]
+        has_diff = any(not torch.equal(w_9[k], w_19[k]) for k in w_9)
+        assert has_diff, f"Weights failed to update at retrain tick 19 for {forecaster_cls}"
+
+
+# 24. Determinism for full and naive baselines
+def test_determinism_full_and_naive_baselines() -> None:
+    df, data_cfg, _ = _build_series_df(
+        {
+            ("Cat_A", "W1"): [(t, 10 + (t * 3) % 7) for t in range(25)],
+            ("Cat_B", "W1"): [(t, 30 - (t * 2) % 5) for t in range(25)],
+        },
+        num_days=25,
+    )
+    model_cfg = _small_model_cfg(lag_window=3)
+    eval_cfg = EvaluationConfig(
+        eval_start_tick=10,
+        min_history_days=5,
+        min_eval_days=1,
+        mase_seasonal_period=1,
+        mase_warmup_days=None,
+    )
+    baselines_cfg = BaselinesConfig(retrain_every_days=10)
+
+    for forecaster_cls in (FullRetrainBaselineForecaster, NaiveRetrainBaselineForecaster):
+        res1 = run_stream_evaluation(
+            StreamSimulator(df, data_config=data_cfg),
+            forecaster_cls(model_cfg, eval_cfg, baselines_cfg, seed=42),
+            eval_cfg,
+        )
+
+        random.seed(999)
+        np.random.seed(999)  # noqa: NPY002
+        torch.manual_seed(999)
+
+        res2 = run_stream_evaluation(
+            StreamSimulator(df, data_config=data_cfg),
+            forecaster_cls(model_cfg, eval_cfg, baselines_cfg, seed=42),
+            eval_cfg,
+        )
+        assert res1.canonical_hash == res2.canonical_hash
+        assert res1.forecasts.equals(res2.forecasts)
+
+        res_other = run_stream_evaluation(
+            StreamSimulator(df, data_config=data_cfg),
+            forecaster_cls(model_cfg, eval_cfg, baselines_cfg, seed=99),
+            eval_cfg,
+        )
+        assert res1.canonical_hash != res_other.canonical_hash
+
+
+# 25. Real parquet static baseline structural smoke integration
+@pytest.mark.integration
+def test_real_parquet_static_baseline_smoke_integration() -> None:
+    cfg = load_config()
+    processed_dir = cfg.paths.processed_dir
+    parquet_path = processed_dir / "series.parquet"
+    meta_path = processed_dir / "series_meta.parquet"
+    if not parquet_path.is_file() or not meta_path.is_file():
+        pytest.skip(f"Processed files not found in {processed_dir}")
+
+    meta_df = pq.read_table(meta_path).to_pandas()
+    sim = StreamSimulator.from_parquet(processed_dir, config=cfg.simulator, data_config=cfg.data)
+    forecaster = StaticBaselineForecaster(cfg.model, cfg.evaluation, seed=cfg.seed)
+
+    rep = evaluate_forecaster(
+        sim,
+        forecaster,
+        series_meta_df=meta_df,
+        eval_config=cfg.evaluation,
+        model_name="static",
+    )
+
+    assert rep.forecast_result.n_ticks == 1305
+    assert len(rep.forecast_result.forecasts) > 0
+    scored_fcasts = rep.forecast_result.forecasts[rep.forecast_result.forecasts["scored"]]
+    y_preds = np.asarray(scored_fcasts["y_pred"], dtype=float)
+    assert not np.any(np.isnan(y_preds))
+    assert bool(np.all(y_preds >= 0.0))
+    assert bool(np.all(np.isfinite(y_preds)))
+    assert set(rep.forecast_result.first_seen_tick.keys()) == {
+        (str(c), str(w)) for c, w in zip(meta_df["category"], meta_df["warehouse"], strict=True)
+    }
+    assert len(rep.forecast_result.first_seen_tick) == 94
+    assert rep.meta_series_not_streamed == ()
+    assert forecaster.fit_count == 1
+
+    # Every one of the 94 series has rows in the forecasts table (G8)
+    forecast_series = set(rep.forecast_result.forecasts["series"].unique())
+    assert len(forecast_series) == 94
+
+    # Scored-row count equals the existing harness integration expectation (G8)
+    series_table = pq.read_table(parquet_path)
+    axis_dates = pd.date_range(cfg.data.window_start, cfg.data.window_end, freq="B")
+    eval_start_date = _bday(axis_dates, cfg.evaluation.eval_start_tick)
+    cats = series_table.column("category").to_pylist()
+    whses = series_table.column("warehouse").to_pylist()
+    dates = series_table.column("date").to_pylist()
+    first_date_by_series: dict[tuple[str, str], pd.Timestamp] = {}
+    expected_eval_rows = 0
+    for c_val, w_val, d_val in zip(cats, whses, dates, strict=True):
+        d_ts = cast(pd.Timestamp, pd.Timestamp(d_val))
+        sid = (str(c_val), str(w_val))
+        if sid not in first_date_by_series or d_ts < first_date_by_series[sid]:
+            first_date_by_series[sid] = d_ts
+        if d_ts >= eval_start_date:
+            expected_eval_rows += 1
+    expected_first_ticks_in_eval = sum(
+        1 for first_d in first_date_by_series.values() if first_d >= eval_start_date
+    )
+    expected_scored_forecasts = expected_eval_rows - expected_first_ticks_in_eval
+    assert len(scored_fcasts) == expected_scored_forecasts
+
+
+# 26. Pure test of is_retrain_tick predicate with real values over ticks 0..1304 (D-018 #3, #4)
+def test_is_retrain_tick_predicate_real_values() -> None:
+    from driftcl.baselines.neural import is_retrain_tick
+
+    # 53 true ticks over ticks 0..1304, first is 260, last is 1300
+    true_ticks = [t for t in range(1305) if is_retrain_tick(t, eval_start_tick=261, cadence=20)]
+    assert len(true_ticks) == 53
+    assert true_ticks[0] == 260
+    assert true_ticks[-1] == 1300
+
+    assert not is_retrain_tick(259, eval_start_tick=261, cadence=20)
+    assert is_retrain_tick(260, eval_start_tick=261, cadence=20)
+    assert not is_retrain_tick(261, eval_start_tick=261, cadence=20)
+    assert is_retrain_tick(280, eval_start_tick=261, cadence=20)
+    assert is_retrain_tick(1300, eval_start_tick=261, cadence=20)
+    assert not is_retrain_tick(1301, eval_start_tick=261, cadence=20)
+
+    # Invalid arguments raise ValueError
+    with pytest.raises(ValueError, match="cadence"):
+        is_retrain_tick(260, eval_start_tick=261, cadence=0)
+    with pytest.raises(ValueError, match="eval_start_tick"):
+        is_retrain_tick(260, eval_start_tick=0, cadence=20)
+
+
+# 27. retrain_ticks matches is_retrain_tick
+def test_retrain_ticks_matches_is_retrain_tick() -> None:
+    from driftcl.baselines.neural import is_retrain_tick, retrain_ticks
+
+    expected = tuple(t for t in range(260, 1305) if is_retrain_tick(t, 261, 20))
+    actual = retrain_ticks(eval_start_tick=261, cadence=20, last_tick=1304)
+    assert actual == expected
+    assert len(actual) == 53
+
+
+# 28. Actual fit ticks for Full and Naive forecasters match retrain_ticks schedule
+def _make_synthetic_events(num_ticks: int = 35, series_count: int = 2) -> list[TickEvent]:
+    series_values = {
+        (f"Cat_{i}", "W1"): [(t, (t + 1) * 10 + i * 5) for t in range(num_ticks)]
+        for i in range(series_count)
+    }
+    df, data_cfg, _ = _build_series_df(series_values, num_days=num_ticks)
+    return list(StreamSimulator(df, data_config=data_cfg))
+
+
+def test_forecasters_actual_fit_ticks_match_schedule() -> None:
+    from driftcl.baselines.neural import (
+        FullRetrainBaselineForecaster,
+        NaiveRetrainBaselineForecaster,
+        retrain_ticks,
+    )
+
+    events = _make_synthetic_events(num_ticks=35, series_count=2)
+    model_cfg = _small_model_cfg(lag_window=3)
+    eval_cfg = EvaluationConfig(eval_start_tick=10)
+    baselines_cfg = BaselinesConfig(retrain_every_days=10)
+
+    for forecaster_cls in [FullRetrainBaselineForecaster, NaiveRetrainBaselineForecaster]:
+        f = forecaster_cls(model_cfg, eval_cfg, baselines_cfg, seed=42)
+        fit_ticks_recorded: list[int] = []
+        orig_fit = f.fit_on_history
+
+        def make_spied_fit(saved_orig: Any, rec_list: list[int]) -> Any:
+            def spied_fit(fit_tick: int, **kwargs: Any) -> None:
+                rec_list.append(fit_tick)
+                saved_orig(fit_tick, **kwargs)
+
+            return spied_fit
+
+        f.fit_on_history = make_spied_fit(orig_fit, fit_ticks_recorded)
+        for ev in events:
+            f.update(ev)
+
+        expected = list(retrain_ticks(eval_start_tick=10, cadence=10, last_tick=34))
+        assert expected == [9, 19, 29]
+        assert fit_ticks_recorded == expected
+
+
+# 29. Weights-level and scaler causality test (F7)
+def test_weights_level_and_scaler_causality() -> None:
+    events = _make_synthetic_events(num_ticks=32, series_count=2)
+    model_cfg = _small_model_cfg(lag_window=3)
+    eval_cfg = EvaluationConfig(eval_start_tick=20)
+
+    # f1 ingests strictly up to tick 25
+    f1 = BaseMLPForecaster(model_cfg, eval_cfg, seed=42)
+    for ev in events[:26]:
+        f1.update(ev)
+    f1.fit_on_history(fit_tick=25, reset_weights=True)
+
+    # f2 ingests up to tick 25 plus future ticks 26..31 with 1000x demand
+    f2 = BaseMLPForecaster(model_cfg, eval_cfg, seed=42)
+    for ev in events[:26]:
+        f2.update(ev)
+    for ev in events[26:]:
+        # Corrupt future demand
+        corrupted_recs = tuple(
+            DemandObservation(
+                r.category,
+                r.warehouse,
+                r.date,
+                int(float(r.demand) * 1000.0 + 9999.0),
+                int(float(r.demand) * 1000.0 + 9999.0),
+            )
+            for r in ev.records
+        )
+        corrupted_ev = TickEvent(tick=ev.tick, date=ev.date, records=corrupted_recs)
+        f2.update(corrupted_ev)
+    f2.fit_on_history(fit_tick=25, reset_weights=True)
+
+    # Scalers must match exactly
+    assert f1.scalers == f2.scalers
+
+    # Network parameters must match byte-for-byte
+    assert f1.net is not None and f2.net is not None
+    sd1 = f1.net.state_dict()
+    sd2 = f2.net.state_dict()
+    assert set(sd1.keys()) == set(sd2.keys())
+    for k in sd1:
+        assert torch.equal(sd1[k], sd2[k]), f"Weights mismatch on key {k}"
+
+
+# 30. Coverage counters for neural vs fallback forecasts (F4)
+def test_coverage_counters_late_arriving_and_all_eligible() -> None:
+    model_cfg = _small_model_cfg(lag_window=3)
+    eval_cfg = EvaluationConfig(eval_start_tick=10)
+
+    # (a) All-eligible stream: all series observed before eval_start_tick
+    events_eligible = _make_synthetic_events(num_ticks=20, series_count=2)
+    f_all = StaticBaselineForecaster(model_cfg, eval_cfg, seed=42)
+    b_days: list[pd.Timestamp] = list(pd.date_range("2012-01-02", periods=25, freq="B"))
+
+    for ev in events_eligible:
+        f_all.update(ev)
+        # Predict one day ahead
+        f_all.predict(b_days[ev.tick + 1])
+
+    assert f_all.fallback_forecast_count == 0
+    assert f_all.neural_forecast_count > 0
+
+    # (b) Late-arriving series: series 2 appears at tick 15 (after eval_start_tick 10)
+    f_late = StaticBaselineForecaster(model_cfg, eval_cfg, seed=42)
+    for ev in events_eligible:
+        if ev.tick < 15:
+            # Only series 0 in records
+            filtered_ev = TickEvent(
+                tick=ev.tick,
+                date=ev.date,
+                records=tuple(r for r in ev.records if r.category == "Cat_0"),
+            )
+            f_late.update(filtered_ev)
+        else:
+            f_late.update(ev)
+        f_late.predict(b_days[ev.tick + 1])
+
+    assert f_late.fallback_forecast_count > 0
+
+
+# 31. Spy fit_on_history kwargs for full-retrain and naive-retrain (G5)
+def test_spy_fit_on_history_kwargs_full_and_naive() -> None:
+    events = _make_synthetic_events(num_ticks=35, series_count=2)
+    model_cfg = _small_model_cfg(lag_window=3)
+    eval_cfg = EvaluationConfig(eval_start_tick=10)
+    baselines_cfg = BaselinesConfig(retrain_every_days=10)
+
+    # Full-retrain: every call has target_start_tick=0 and reset_weights=True
+    f_full = FullRetrainBaselineForecaster(model_cfg, eval_cfg, baselines_cfg, seed=42)
+    full_calls: list[dict[str, Any]] = []
+    orig_full_fit = f_full.fit_on_history
+
+    def spy_full_fit(*args: Any, **kwargs: Any) -> None:
+        full_calls.append(dict(kwargs))
+        orig_full_fit(*args, **kwargs)
+
+    f_full.fit_on_history = spy_full_fit  # type: ignore[assignment]
+    for ev in events:
+        f_full.update(ev)
+
+    assert len(full_calls) == 3  # Ticks 9, 19, 29
+    for call in full_calls:
+        assert call.get("target_start_tick") == 0
+        assert call.get("reset_weights") is True
+
+    # Naive-retrain: first call (0, True); every later call has (prev_fit_tick + 1, False)
+    f_naive = NaiveRetrainBaselineForecaster(model_cfg, eval_cfg, baselines_cfg, seed=42)
+    naive_calls: list[dict[str, Any]] = []
+    orig_naive_fit = f_naive.fit_on_history
+
+    def spy_naive_fit(*args: Any, **kwargs: Any) -> None:
+        naive_calls.append(dict(kwargs))
+        orig_naive_fit(*args, **kwargs)
+
+    f_naive.fit_on_history = spy_naive_fit  # type: ignore[assignment]
+    for ev in events:
+        f_naive.update(ev)
+
+    assert len(naive_calls) == 3  # Ticks 9, 19, 29
+    assert naive_calls[0].get("target_start_tick") == 0
+    assert naive_calls[0].get("reset_weights") is True
+
+    assert naive_calls[1].get("target_start_tick") == 10  # 9 + 1
+    assert naive_calls[1].get("reset_weights") is False
+
+    assert naive_calls[2].get("target_start_tick") == 20  # 19 + 1
+    assert naive_calls[2].get("reset_weights") is False
+
+
+# 32. Behavioural fresh-vs-warm: zero net parameters after first retrain (G5)
+def test_behavioural_fresh_vs_warm_zero_parameters() -> None:
+    events = _make_synthetic_events(num_ticks=25, series_count=2)
+    model_cfg = _small_model_cfg(lag_window=3)
+    eval_cfg = EvaluationConfig(eval_start_tick=10)
+    baselines_cfg = BaselinesConfig(retrain_every_days=10)
+
+    # 1. Full-retrain baseline: untampered vs tampered (zeroed net params at tick 10)
+    f_full_clean = FullRetrainBaselineForecaster(model_cfg, eval_cfg, baselines_cfg, seed=42)
+    f_full_tampered = FullRetrainBaselineForecaster(model_cfg, eval_cfg, baselines_cfg, seed=42)
+
+    for ev in events:
+        f_full_clean.update(ev)
+        f_full_tampered.update(ev)
+        if ev.tick == 9:
+            # First retrain completed. Tamper f_full_tampered by zeroing all weights!
+            assert f_full_tampered.net is not None
+            with torch.no_grad():
+                for p in f_full_tampered.net.parameters():
+                    p.zero_()
+
+    # Full-retrain resets weights on tick 19 retrain -> tampered and clean end up IDENTICAL
+    assert f_full_clean.net is not None and f_full_tampered.net is not None
+    w_clean_full = _snapshot_weights(f_full_clean.net)
+    w_tamp_full = _snapshot_weights(f_full_tampered.net)
+    for k in w_clean_full:
+        assert torch.equal(w_clean_full[k], w_tamp_full[k])
+
+    # 2. Naive-retrain baseline: untampered vs tampered (zeroed net params at tick 10)
+    f_naive_clean = NaiveRetrainBaselineForecaster(model_cfg, eval_cfg, baselines_cfg, seed=42)
+    f_naive_tampered = NaiveRetrainBaselineForecaster(model_cfg, eval_cfg, baselines_cfg, seed=42)
+
+    for ev in events:
+        f_naive_clean.update(ev)
+        f_naive_tampered.update(ev)
+        if ev.tick == 9:
+            # First retrain completed. Tamper f_naive_tampered by zeroing all weights!
+            assert f_naive_tampered.net is not None
+            with torch.no_grad():
+                for p in f_naive_tampered.net.parameters():
+                    p.zero_()
+
+    # Naive-retrain warm-starts -> tampered run MUST differ from clean run
+    assert f_naive_clean.net is not None and f_naive_tampered.net is not None
+    w_clean_naive = _snapshot_weights(f_naive_clean.net)
+    w_tamp_naive = _snapshot_weights(f_naive_tampered.net)
+    has_diff = any(not torch.equal(w_clean_naive[k], w_tamp_naive[k]) for k in w_clean_naive)
+    assert has_diff, "Naive-retrain warm start failed to reflect previous weights state"
+
+
+# 33. Naive window targets are exactly in (prev_fit_tick, fit_tick] (G5)
+def test_naive_window_targets_exact_range() -> None:
+    events = _make_synthetic_events(num_ticks=35, series_count=2)
+    model_cfg = _small_model_cfg(lag_window=3)
+    eval_cfg = EvaluationConfig(eval_start_tick=10)
+    baselines_cfg = BaselinesConfig(retrain_every_days=10)
+
+    f_naive = NaiveRetrainBaselineForecaster(model_cfg, eval_cfg, baselines_cfg, seed=42)
+    recorded_windows_per_fit: list[tuple[int, int, list[int]]] = []
+    orig_build = f_naive.build_training_windows
+
+    def spy_build_windows(
+        sid: SeriesKey, *, min_target_tick: int = 0, max_target_tick: int
+    ) -> list[TrainingWindow]:
+        wins = orig_build(sid, min_target_tick=min_target_tick, max_target_tick=max_target_tick)
+        return wins
+
+    f_naive.build_training_windows = spy_build_windows  # type: ignore[assignment]
+    for ev in events:
+        f_naive.update(ev)
+        if ev.tick in (9, 19, 29):
+            # Check training windows target ticks
+            for sid in f_naive._series_to_idx:
+                prev_fit = 0 if ev.tick == 9 else (9 if ev.tick == 19 else 19)
+                start_tick = 0 if ev.tick == 9 else prev_fit + 1
+                wins = f_naive.build_training_windows(
+                    sid, min_target_tick=start_tick, max_target_tick=ev.tick
+                )
+                targets = [w.target_tick for w in wins]
+                recorded_windows_per_fit.append((prev_fit, ev.tick, targets))
+
+    # At 2nd retrain (prev=9, fit=19), all target ticks must be strictly in (9, 19]
+    retrain_2_targets = [
+        t for prev, fit, targets in recorded_windows_per_fit if fit == 19 for t in targets
+    ]
+    assert len(retrain_2_targets) > 0
+    assert min(retrain_2_targets) >= 10
+    assert max(retrain_2_targets) <= 19
+
+    # At 3rd retrain (prev=19, fit=29), all target ticks must be strictly in (19, 29]
+    retrain_3_targets = [
+        t for prev, fit, targets in recorded_windows_per_fit if fit == 29 for t in targets
+    ]
+    assert len(retrain_3_targets) > 0
+    assert min(retrain_3_targets) >= 20
+    assert max(retrain_3_targets) <= 29
+
+
+# 34. Naive fresh optimizer: AdamW constructed per fit, empty state, correct lr/weight_decay,
+# step counts matching epochs * ceil(n_samples / batch_size), and randperm with generator (H1)
+def test_naive_fresh_optimizer_constructed_per_fit(monkeypatch: pytest.MonkeyPatch) -> None:
+    events = _make_synthetic_events(num_ticks=35, series_count=3)
+    model_cfg = ModelConfig(
+        lag_window=3,
+        series_embed_dim=4,
+        hidden_dims=(16, 8),
+        dropout=0.0,
+        max_series_capacity=16,
+        loss="l1",
+        learning_rate=0.0123,
+        weight_decay=0.0045,
+        epochs=2,
+        batch_size=4,
+    )
+    eval_cfg = EvaluationConfig(eval_start_tick=10)
+    baselines_cfg = BaselinesConfig(retrain_every_days=10)
+
+    f_naive = NaiveRetrainBaselineForecaster(model_cfg, eval_cfg, baselines_cfg, seed=42)
+
+    real_adamw = torch.optim.AdamW
+
+    class RecordingAdamW(real_adamw):
+        instances: list[RecordingAdamW] = []
+
+        def __init__(self, params: Any, **kwargs: Any) -> None:
+            super().__init__(params, **kwargs)
+            self.state_len_at_init = len(self.state)
+            self.recorded_kwargs = kwargs
+            self.step_calls = 0
+            RecordingAdamW.instances.append(self)
+
+        def step(self, closure: Any = None) -> Any:
+            self.step_calls += 1
+            return super().step(closure=closure)
+
+    RecordingAdamW.instances = []
+    monkeypatch.setattr(torch.optim, "AdamW", RecordingAdamW)
+
+    randperm_calls: list[tuple[int, Any]] = []
+    real_randperm = torch.randperm
+
+    def spy_randperm(n: int, *, generator: Any = None, **kwargs: Any) -> torch.Tensor:
+        randperm_calls.append((n, generator))
+        return real_randperm(n, generator=generator, **kwargs)
+
+    monkeypatch.setattr(torch, "randperm", spy_randperm)
+
+    for ev in events:
+        f_naive.update(ev)
+
+    # Over 3 fits (ticks 9, 19, 29)
+    assert len(RecordingAdamW.instances) == 3
+    # Check that instances are distinct
+    assert len({id(inst) for inst in RecordingAdamW.instances}) == 3
+
+    # Expected sample counts per fit:
+    # Fit 0 (tick 9): series_count=3, target ticks 3..9 -> 7 windows * 3 = 21 samples (>= 20)
+    # Fit 1 (tick 19): series_count=3, target ticks 10..19 -> 10 windows * 3 = 30 samples
+    # Fit 2 (tick 29): series_count=3, target ticks 20..29 -> 10 windows * 3 = 30 samples
+    expected_sample_counts = [21, 30, 30]
+
+    for i, inst in enumerate(RecordingAdamW.instances):
+        assert inst.step_calls >= 1
+        assert inst.state_len_at_init == 0
+        assert inst.recorded_kwargs.get("lr") == pytest.approx(0.0123)
+        assert inst.recorded_kwargs.get("weight_decay") == pytest.approx(0.0045)
+        n_samp = expected_sample_counts[i]
+        expected_steps = model_cfg.epochs * math.ceil(n_samp / model_cfg.batch_size)
+        assert inst.step_calls == expected_steps
+
+    # randperm: called once per epoch per fit -> 3 fits * 2 epochs = 6 calls
+    assert len(randperm_calls) == 3 * model_cfg.epochs
+    for _, gen in randperm_calls:
+        assert isinstance(gen, torch.Generator)
+
+
+# 35. make_fit_generator fit index parametrized across baselines (H6b)
+@pytest.mark.parametrize(
+    ("forecaster_cls", "expected_calls"),
+    [
+        (StaticBaselineForecaster, [(42, 0)]),
+        (FullRetrainBaselineForecaster, [(42, 0), (42, 1), (42, 2)]),
+        (NaiveRetrainBaselineForecaster, [(42, 0), (42, 1), (42, 2)]),
+    ],
+)
+def test_make_fit_generator_fit_index_all_baselines(
+    forecaster_cls: type,
+    expected_calls: list[tuple[int, int]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from driftcl.baselines import neural
+
+    events = _make_synthetic_events(num_ticks=35, series_count=2)
+    model_cfg = _small_model_cfg(lag_window=3)
+    eval_cfg = EvaluationConfig(eval_start_tick=10)
+    baselines_cfg = BaselinesConfig(retrain_every_days=10)
+
+    if forecaster_cls is StaticBaselineForecaster:
+        forecaster = forecaster_cls(model_cfg, eval_cfg, seed=42)
+    else:
+        forecaster = forecaster_cls(model_cfg, eval_cfg, baselines_cfg, seed=42)
+
+    generator_calls: list[tuple[int, int]] = []
+    real_make_gen = neural.make_fit_generator
+
+    def spy_make_gen(seed: int, fit_index: int) -> torch.Generator:
+        generator_calls.append((seed, fit_index))
+        return real_make_gen(seed, fit_index)
+
+    monkeypatch.setattr(neural, "make_fit_generator", spy_make_gen)
+
+    for ev in events:
+        forecaster.update(ev)
+
+    assert generator_calls == expected_calls
+
+
+# 36. Counter boundary: predict after update(eval_start_tick-2) does NOT count;
+# update(eval_start_tick-1) DOES count (G5)
+def test_counter_boundary_predict_at_eval_start_tick() -> None:
+    events = _make_synthetic_events(num_ticks=20, series_count=2)
+    model_cfg = _small_model_cfg(lag_window=3)
+    eval_cfg = EvaluationConfig(eval_start_tick=10)
+    b_days: list[pd.Timestamp] = list(pd.date_range("2012-01-02", periods=25, freq="B"))
+
+    f = StaticBaselineForecaster(model_cfg, eval_cfg, seed=42)
+
+    # Update up to tick 8 (eval_start_tick - 2)
+    for ev in events[:9]:  # ticks 0..8
+        f.update(ev)
+
+    # Predict for tick 9 (eval_start_tick - 1). This is target_tick = 9 < 10 (not evaluated)
+    f.predict(b_days[9])
+    assert f.neural_forecast_count == 0
+    assert f.fallback_forecast_count == 0
+
+    # Now update tick 9 (eval_start_tick - 1)
+    f.update(events[9])
+    # Predict for tick 10 (eval_start_tick). target_tick = 10 >= eval_start_tick (evaluated!)
+    f.predict(b_days[10])
+    assert f.neural_forecast_count + f.fallback_forecast_count == 2
+    assert f.neural_forecast_count == 2
+    assert f.fallback_forecast_count == 0
+
+
+# 37. Scaler floor: std < 1.0 clamped to 1.0; constant series -> 1.0; std > 1.0 preserved (H6a)
+def test_scaler_floor_alternating_constant_and_std3() -> None:
+    model_cfg = _small_model_cfg(lag_window=3)
+    eval_cfg = EvaluationConfig(eval_start_tick=10)
+    f = StaticBaselineForecaster(model_cfg, eval_cfg, seed=42)
+
+    # S_Alt: alternating 0, 1 -> std is 0.5 < 1.0 -> scale must be 1.0
+    # S_Const: constant 5.0 -> std is 0.0 < 1.0 -> scale must be 1.0
+    # S_Std3: mean 10.0, deviations +/- 3.0 -> std is 3.0 > 1.0 -> scale must be 3.0
+    b_days = list(pd.date_range("2012-01-02", periods=10, freq="B"))
+    for tick in range(10):
+        alt_val = int(tick % 2)
+        const_val = 5
+        std3_val = int(10 + (3 if tick % 2 == 1 else -3))
+        dt = b_days[tick]
+        ev = TickEvent(
+            tick=tick,
+            date=dt,
+            records=(
+                DemandObservation("S_Alt", "W1", dt, alt_val, alt_val),
+                DemandObservation("S_Const", "W1", dt, const_val, const_val),
+                DemandObservation("S_Std3", "W1", dt, std3_val, std3_val),
+            ),
+        )
+        f.update(ev)
+
+    scalers = f.scalers
+    assert ("S_Alt", "W1") in scalers
+    assert ("S_Const", "W1") in scalers
+    assert ("S_Std3", "W1") in scalers
+
+    assert scalers[("S_Alt", "W1")].scale == pytest.approx(1.0)
+    assert scalers[("S_Const", "W1")].scale == pytest.approx(1.0)
+    assert scalers[("S_Std3", "W1")].scale == pytest.approx(3.0)
