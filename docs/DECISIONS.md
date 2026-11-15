@@ -133,4 +133,8 @@ Decision:
 7. Selection grid (D-004 rules): `hidden_dims` in `{[32, 16], [64, 32]}` x `dropout` in `{0.0, 0.1}` x `lr` in `{1e-3, 3e-3}` (8 configs max in `configs/project.yaml`). Rule: among configs with core `macro_mase <= 1.02 * best`, choose the smallest parameter count (ties: lowest `macro_mase`); selection seed `42`; train ticks `0..200`, validate ticks `201..260` (harness `eval_start_tick = 201`, stream cut at `260`).
 8. Seeds for evaluation runs: Evaluation seeds: 42, 43, 44, 45, 46 (5 seeds); results reported as mean and std across seeds; selection seed 42.
 9. Pre-registration discipline: evaluation runs (`phase=evaluation`) are executed only after D-018, the selected selection config, and config values are committed; settings are never changed after viewing evaluation results without a new decision.
+Evaluation outcome (recorded 2026-11-15):
+- 5-seed baseline evaluation sweep executed across seeds 42..46 (reference models on seed 42) from clean commit `dad5e72ae264a8ea65e783fb2e07714a91f1952f`.
+- 17 finished evaluation runs logged to MLflow experiment `driftcl-evaluation` under `phase=evaluation`.
+- Full headline table, per-run MASE records, timings and provenance are documented in `docs/results/baseline_benchmark.md`.
 Status: accepted.
