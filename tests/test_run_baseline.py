@@ -167,8 +167,17 @@ def _build_test_stream_data(
     return df, meta_df, project_cfg
 
 
+def _snapshot_file(path: Path) -> tuple[bytes, int] | None:
+    if not path.exists():
+        return None
+    return (path.read_bytes(), path.stat().st_mtime_ns)
+
+
 # 5. CLI in selection mode writes only to --out and never to configs/selected_model.yaml
 def test_cli_selection_mode_writes_only_to_out(tmp_path: Path) -> None:
+    repo_selected_yaml = Path(__file__).resolve().parents[1] / "configs" / "selected_model.yaml"
+    snapshot_before = _snapshot_file(repo_selected_yaml)
+
     df, meta_df, project_cfg = _build_test_stream_data(num_days=270)
     out_file = tmp_path / "cli_selected.yaml"
     tracking_uri = f"sqlite:///{tmp_path / 'mlflow.db'}"
@@ -181,8 +190,10 @@ def test_cli_selection_mode_writes_only_to_out(tmp_path: Path) -> None:
         tracking_uri=tracking_uri,
     )
 
+    snapshot_after = _snapshot_file(repo_selected_yaml)
+
     assert out_file.is_file()
-    assert not Path("configs/selected_model.yaml").exists()
+    assert snapshot_after == snapshot_before, "configs/selected_model.yaml was created or touched!"
     assert res.best_candidate is not None
 
 
