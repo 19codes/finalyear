@@ -234,11 +234,19 @@ def _build_warmup_stream_df(
     return df, meta_df, project_cfg
 
 
+def _snapshot_file(path: Path) -> tuple[bytes, int] | None:
+    if not path.exists():
+        return None
+    return (path.read_bytes(), path.stat().st_mtime_ns)
+
+
 # 7. run_selection writes ONLY to specified out_path and never touches configs/selected_model.yaml
 def test_selection_writes_only_to_specified_out_path(tmp_path: Path) -> None:
+    repo_selected_yaml = Path(__file__).resolve().parents[1] / "configs" / "selected_model.yaml"
+    snapshot_before = _snapshot_file(repo_selected_yaml)
+
     df, meta_df, project_cfg = _build_warmup_stream_df(num_days=270)
     out_file = tmp_path / "custom_selected.yaml"
-    repo_selected_yaml = Path("configs/selected_model.yaml")
     tracking_uri = f"sqlite:///{tmp_path / 'sel_out.db'}"
 
     res = run_selection(
@@ -250,8 +258,10 @@ def test_selection_writes_only_to_specified_out_path(tmp_path: Path) -> None:
         artifact_dir=tmp_path / "artifacts",
     )
 
+    snapshot_after = _snapshot_file(repo_selected_yaml)
+
     assert out_file.is_file(), "run_selection did not write to out_path"
-    assert not repo_selected_yaml.exists(), "configs/selected_model.yaml was created or touched!"
+    assert snapshot_after == snapshot_before, "configs/selected_model.yaml was created or touched!"
     assert res.out_path == out_file
     assert res.best_candidate is not None
     assert len(res.all_candidates) == 2
