@@ -937,3 +937,60 @@ def test_collate_series_idx_integer_kinds() -> None:
         s_bad_np = np.array([0, 1, 2, 3], dtype=np_dt)
         with pytest.raises(TypeError, match="series_idx must have an integer dtype"):
             collate_samples(lags, cal, s_bad_np, target)
+
+
+def test_masked_mean_all_false_mask_with_non_finite_values() -> None:
+    """Test masked_mean returns zeros and zero grads with all-False mask and non-finite values."""
+    mask = torch.zeros(4, dtype=torch.bool)
+
+    # 1. Shape [4]
+    v1 = torch.tensor(
+        [float("nan"), float("inf"), float("-inf"), 10.0],
+        requires_grad=True,
+        dtype=torch.float32,
+    )
+    res1 = masked_mean(v1, mask)
+    assert not torch.isnan(res1)
+    assert torch.equal(res1, torch.zeros(v1.shape[1:], dtype=torch.float32))
+    res1.sum().backward()
+    assert v1.grad is not None
+    assert torch.isfinite(v1.grad).all()
+    assert torch.equal(v1.grad, torch.zeros_like(v1.grad))
+
+    # 2. Shape [4, 2]
+    v2 = torch.tensor(
+        [
+            [float("nan"), 1.0],
+            [2.0, float("inf")],
+            [float("-inf"), 3.0],
+            [4.0, float("nan")],
+        ],
+        requires_grad=True,
+        dtype=torch.float32,
+    )
+    res2 = masked_mean(v2, mask)
+    assert not torch.isnan(res2).any()
+    assert torch.equal(res2, torch.zeros(v2.shape[1:], dtype=torch.float32))
+    res2.sum().backward()
+    assert v2.grad is not None
+    assert torch.isfinite(v2.grad).all()
+    assert torch.equal(v2.grad, torch.zeros_like(v2.grad))
+
+    # 3. Shape [4, 2, 3]
+    v3 = torch.tensor(
+        [
+            [[float("nan"), 1.0, 2.0], [3.0, 4.0, 5.0]],
+            [[6.0, float("inf"), 7.0], [8.0, 9.0, 10.0]],
+            [[11.0, 12.0, float("-inf")], [13.0, 14.0, 15.0]],
+            [[16.0, 17.0, 18.0], [19.0, float("nan"), 20.0]],
+        ],
+        requires_grad=True,
+        dtype=torch.float32,
+    )
+    res3 = masked_mean(v3, mask)
+    assert not torch.isnan(res3).any()
+    assert torch.equal(res3, torch.zeros(v3.shape[1:], dtype=torch.float32))
+    res3.sum().backward()
+    assert v3.grad is not None
+    assert torch.isfinite(v3.grad).all()
+    assert torch.equal(v3.grad, torch.zeros_like(v3.grad))

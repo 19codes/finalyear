@@ -14,11 +14,12 @@ Tiers: **T0** must ship to pass. **T1** should ship. **T2** only if ahead of sch
 | M3 | Metrics + three simple baselines (static, full retrain, naive retrain) on a tiny MLP/GRU | T0 | MAE/RMSE/WAPE/MASE implemented + tested; baselines run end-to-end on the simulator and log to MLflow |
 | M4 | FREEZE architecture (shared backbone + per-series heads) | T0 | `docs/DECISIONS.md` entry; model forward + shared mask/collate + tests incl. padding invariance. **Spec deadline: week 4. Cannot slip.** |
 | M5 | Drift detection v1: seasonal-naive + holiday regressors + ADWIN on residuals | T0 | Tests in `residual-drift-detection` skill pass; natural-drift screening report; detection delay / FP on synthetic injections |
-| M6 | Walking skeleton end-to-end: detect -> naive retrain -> candidate -> gate -> swap | T0 | One command runs the whole loop on the simulator; every stage logged; ugly is fine |
+| M6 | Walking skeleton end-to-end: detect -> naive retrain -> candidate -> gate -> swap | T0 | One command runs the whole loop on the simulator; every stage logged; ugly is fine; includes a drift-triggered, segment-only naive fine-tune comparator (D-020) |
 | M7 | Online EWC + per-sample Fisher + scoped replay (replace naive retrain inside M6) | T0 | Tests in `online-ewc-fisher` skill pass; lambda grid ablation runs |
 | M8 | LightGBM baseline + per-series (no backbone) variant | T0 | Both run through the same harness and metrics as everything else |
+| M8a | Global LightGBM baseline at h = 1 (pulled forward, runs right after M4) | T0 | Same harness and metrics as everything else; model config committed before any evaluation run; reported either way (D-021) |
 | M9 | Cooldown + severity override; retrain lock + queue coalescing; validation fallback | T1 | Each has the regression test listed in `05-testing.md` |
-| M10 | Full benchmarking (natural drift primary, synthetic secondary), multi-seed | T0 | All baselines x seeds in MLflow; results tables produced by a script, not by hand |
+| M10 | Full benchmarking (natural drift primary, synthetic secondary), multi-seed | T0 | All baselines x seeds in MLflow; results tables produced by a script, not by hand; all tiers in every table and paired block-bootstrap CIs (D-019); h = 5 secondary horizon (T1) |
 | M11 | FastAPI model manager + hot-swap (async) | T1 | Test: in-flight request keeps old model; memory footprint measured and logged |
 | M12 | Streamlit dashboard (periodic refresh) | T1 | Shows forecast vs actual, alerts, model versions, serving vs training, queue depth |
 | M13 | SKU share-of-category monitor (flag only) | T2 | Distinct alert type on dashboard |
@@ -27,7 +28,7 @@ Tiers: **T0** must ship to pass. **T1** should ship. **T2** only if ahead of sch
 Stretch (T2, do not start before M10): K-S secondary detector, learned/adaptive lambda.
 
 ## Rules of engagement
-- Do not start milestone N+1 until N is merged green (exception: M14 writing can start at M6).
+- Do not start milestone N+1 until N is merged green (exceptions: M14 writing can start at M6; M8a runs right after M4, D-021).
 - If a milestone is >50% over its time budget, stop and cut scope using the tiers — tell the team.
 - Weekly: run `/spec-check` and a 15-minute team review of `docs/PROJECT_STATE.md`.
 - Keep the sanity baseline (LightGBM) in scope even if simplified. If it wins, report it as a finding.

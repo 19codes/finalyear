@@ -3,12 +3,12 @@
 Updated by the /session-handoff workflow at the end of every session. Read this first every session.
 
 ## Current milestone
-M3 — Metrics + evaluation harness + baselines (Status: COMPLETE — baselines + 5-seed evaluation sweep completed and documented in docs/results/baseline_benchmark.md; next: M4 freeze architecture (shared backbone + per-series heads), per docs/BUILD_PLAN.md)
+M4 - Freeze architecture (Status: COMPLETE; D-004 confirmed 2026-11-16; shared sample-level collate and mask merged in PR #12; team decisions D-019 to D-021 recorded; next: M8a global LightGBM, then the no-new-runs analysis, then M5).
 
 ## Completed
 - Milestone M0 completed (repo initialized, environment verified with all checks passed, pre-commit installed, smoke tests passing)
-- Decisions recorded in docs/DECISIONS.md: D-001 through D-018 (D-013 accepted; D-004 provisional with pre-registered warm-up selection rules; D-015 accepted by team agreement, supervisor pending; D-018 pre-registered M3 baseline protocol accepted (retrain_every_days = 20 after timing rule; 5 evaluation seeds 42..46))
-- Spec issues recorded in docs/SPEC_ISSUES.md: entries 1 through 22 (#20 M3 baseline cadence/window, #21 §6.3.2 full lag windows instead of padding masks for MLP, #22 multi-seed count, resolved by D-018 #8)
+- Decisions recorded in docs/DECISIONS.md: D-001 through D-021 (D-013 accepted; D-004 confirmed architecture freeze 2026-11-16; D-015 accepted by team agreement; D-018 pre-registered M3 baseline protocol accepted; D-019 supervisor delegation, h = 1 primary, h = 5 secondary, and protocol additions; D-020 decision-map framing, justified criterion, and drift-triggered comparator; D-021 global LightGBM baseline pulled forward as M8a with 20-business-day cadence)
+- Spec issues recorded in docs/SPEC_ISSUES.md: entries 1 through 24 (#16 amended with team delegation, #20 M3 baseline cadence/window, #21 amended with M4 sample-level boolean mask freeze, #22 multi-seed count resolved by D-018 #8, #23 drift-triggered naive fine-tune comparator in M6, #24 global LightGBM baseline pulled forward as M8a)
 - Raw dataset profiled and documented in docs/DATA_PROFILE.md (including Section 7 updated with business-day active tier shift explanation)
 - Milestone M1 completed and verified:
   - `src/driftcl/data/loader.py`: `load_and_clean_csv`, `clean_demand_dataframe`, `parse_order_demand`, `CleaningReport`, `MissingDateSeriesReport`
@@ -39,7 +39,7 @@ M3 — Metrics + evaluation harness + baselines (Status: COMPLETE — baselines 
   - `src/driftcl/evaluation/mlflow_logger.py`: standardized `log_evaluation_report` (`driftcl-selection` and `driftcl-evaluation`, tag `phase`, tag `git_clean`, custom `artifact_dir` support, forecast coverage metrics, flattened config params, `forecasts.parquet` with `category` and `warehouse` columns, `masked_series.json`, `resolved_config.yaml`, safety assertion `fit_count >= 1`).
   - `scripts/run_baseline.py`: CLI (`--mode selection|evaluate`), with injectable repo-state provider refusing `--mode evaluate` unless `selected_model.yaml` exists, is committed, and git tree is clean; required `--out` in selection mode; evaluate mode passes selected model config to logger.
   - `scripts/summarize_runs.py`: reads finished MLflow runs only, verifies seed and sha consistency (exits non-zero on duplicates/mismatches), formats mean +/- std table across seeds for core tier with run IDs, displays N Runs and aggregation labels, core count from logged metric.
-  - Tests: 200 collected test items (172 test functions) across 12 files, root artifact guard, ruff and pyright clean.
+  - Tests: 200 collected test items (192 test functions) across 12 files, root artifact guard, ruff and pyright clean.
 - Milestone M3 D-004 warm-up selection completed (2026-11-15; run from clean main commit `7777d81f28c2a33a69fbf172172752f626ea55c9`; outcome committed as `configs/selected_model.yaml` in commit `b3efd8c`):
   - Pre-registered warm-up grid evaluated on ticks 0..260 (train 0..200, val 201..260, seed 42, relative tolerance 0.02).
   - Selected winner: candidate 3 (`hidden_dims = [32, 16]`, `dropout = 0.1`, `learning_rate = 0.003`, 4,880 parameters, run ID `d015bb02e69f4b4f8a364e780fdff601`), committed in `configs/selected_model.yaml`.
@@ -50,16 +50,17 @@ M3 — Metrics + evaluation harness + baselines (Status: COMPLETE — baselines 
 - Milestone M3 evaluation sweep completed (2026-11-15, commit `dad5e72ae264a8ea65e783fb2e07714a91f1952f`):
   - 17 evaluation runs across 5 baseline forecasters (`persistence`, `seasonal-naive`, `static`, `full-retrain`, `naive-retrain`) executed under evaluation protocol D-016/D-017/D-018.
   - Full documentation, provenance, per-run MASE, and analysis recorded in `docs/results/baseline_benchmark.md`.
+- Test fix PR #11 (commit 3f2edd4, merge 408523d): tests/test_run_baseline.py and tests/test_selection.py now snapshot configs/selected_model.yaml (bytes + mtime) instead of asserting it does not exist.
+- M4 slice 4a, PR #12 (commit 8452bce, merge 00225ee): src/driftcl/models/batching.py (SampleBatch, collate_samples, masked_l1_loss, masked_mean) and tests/test_batching.py (23 tests).
+- M4 closing slice (this change): D-004 closing entry, D-019 to D-021, SPEC_ISSUES #16/#21 amended and #23/#24 added, BUILD_PLAN updated (M6, M8a, M10), one extra masked_mean test.
 
 ## In progress / resume point
-- Milestone M3 complete. Next: Milestone M4 (FREEZE architecture: shared backbone + per-series heads; spec deadline week 4, cannot slip):
-  - Write the docs/DECISIONS.md entry that confirms or replaces the provisional D-004 backbone (a replacement after viewing evaluation results needs a new decision under D-018 item 9).
-  - Model forward + shared mask/collate + tests including padding invariance, as listed in docs/BUILD_PLAN.md.
-  - Planning input only, for M5 drift detection: analyse where static loses to full-retrain over time and by tier from logged forecasts.parquet artifacts (no new runs).
+- Next = M8a global LightGBM at h = 1 (plan first; model config committed before any evaluation run; warm-up-only tuning; D-021); then the no-new-runs analysis of logged forecasts (static vs full-retrain over time and by tier, all tiers, paired block-bootstrap CIs; needs the local mlartifacts); then M5 (holiday calendar SPEC_ISSUES #15, outlier Category_028 x Whse_A, natural-drift screening procedure declared in advance).
 
 ## Failing or skipped tests
-- (none) — 200 collected test items (172 test functions) across 12 test files, ruff and pyright clean:
+- (none) - 224 collected test items (216 test functions) across 13 test files, ruff and pyright clean:
   - tests/test_baselines_neural.py: 37 (39 items)
+  - tests/test_batching.py: 24
   - tests/test_series.py: 22
   - tests/test_run_baseline.py: 14 (20 items)
   - tests/test_simulator.py: 18
@@ -111,15 +112,15 @@ M3 — Metrics + evaluation harness + baselines (Status: COMPLETE — baselines 
 | 2026-11-15 | `f7ec042030a740dab2e0ffff198bb0f3` | naive-retrain baseline | 46 | phase=evaluation: core macro-MASE 0.9255 (naive-retrain 5-seed mean: MASE 0.9249 ± 0.0008, fits 53) |
 
 ## Open issues / questions for the team
-- Supervisor: confirm novelty framing, that "baseline wins" is an acceptable reported outcome, and confirm D-015 `h = 1 business day` forecast horizon (team agreement relayed 2026-11-12; SPEC_ISSUES #16)
+- Supervisor delegated the decisions to the team on 2026-11-15 (D-019); no supervisor confirmation exists.
 - Holiday calendar for the reference model is unverified (SPEC_ISSUES 15); test candidates in M5
-- D-004 provisional: shared MLP backbone + per-series heads; pre-registered warm-up selection (ticks 0..260, at most 8 grid configs, macro MASE on core); confirm or replace by end of M4
 - Extreme return day (Category_028 x Whse_A, -107,497): check outlier handling for drift in M5
+- selected_model_sha256 51af18530040f6bd4d76c04473237615802d9889526c0f453bfd6e02ab8ee535 (also in docs/results/baseline_benchmark.md) is the hash of the Windows working copy (CRLF line endings). The same file as stored in git (LF) hashes to 87205b70b861fdd65b6c76ff215feb9398f06fa81ebc62b10717ff87004fcba5. No .gitattributes exists. Do not add one or renormalise line endings without a decision, because the logged evaluation hash is tied to the Windows working copy bytes.
 
 ## Next 3 actions
-1. M4: plan and execute the architecture freeze (D-004 confirm or replace, forward, mask/collate, padding-invariance tests) per docs/BUILD_PLAN.md
-2. Supervisor consultation email with the baseline results (docs/results/baseline_benchmark.md)
-3. Analyse where static loses to full-retrain over time and by tier from logged forecasts.parquet artifacts (no new runs); input to M5 drift-detection design
+1. M8a global LightGBM (plan slice first).
+2. No-new-runs analysis of logged forecasts with all tiers and paired block-bootstrap CIs.
+3. M5 prerequisites (holiday calendar, outlier handling, natural-drift screening procedure).
 
 ## Team roles (spec Sec 10)
 | Person | Role | Owns milestones |
