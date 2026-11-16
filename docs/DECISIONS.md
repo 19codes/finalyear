@@ -12,13 +12,13 @@ Status: accepted.
 Context: Spec allows LightGBM or Prophet. Prophet installs are fragile on Windows.
 Decision: LightGBM with lag/calendar features, retrained weekly in logical time. Holiday calendar comes
 from the `holidays` package, shared with the reference model.
-Status: accepted (revisit only if the team strongly prefers Prophet).
+Status: accepted (revisit only if the team strongly prefers Prophet). The weekly retrain cadence is superseded by D-021.
 
 ## D-003 Granularity (daily vs weekly)
 Decision: Business-day axis (Mon–Fri), 1,305 days in 2012–2016. Weekend records (0.84%) are summed into the next business day. Business days with no record are zero-filled. “Days” in the cooldown config now means business days.
 Status: accepted.
 
-## D-004 Model architecture — OPEN, must be decided by end of M4 (spec week 4)
+## D-004 Model architecture - frozen at M4 (confirmed 2026-11-16)
 Candidates: (a) MLP over lag window + calendar features + series embedding; (b) small GRU backbone.
 Default recommendation: (a) MLP backbone + per-series head. It is cheaper, easier to mask, and makes the
 per-sample Fisher simple. Record the final choice and parameter count here.
@@ -36,7 +36,17 @@ Selection outcome (recorded 2026-11-15):
 - Tolerance effect: candidate 3 was also the lowest-MASE candidate across the grid, so the 2% relative tolerance did not change the winner.
 - Grid sensitivity: the grid was nearly flat across candidates on this single-seed validation split.
 - Architecture family status: the D-004 architecture family (shared MLP backbone with per-series heads) remains provisional until the end of M4.
-Status: provisional (not closed).
+M4 freeze (recorded 2026-11-16):
+- Decision: CONFIRMED. The architecture family is frozen as implemented: shared MLP backbone (35 -> 32 -> 16) + series embedding (128 x 8) + per-series linear heads, 4,880 trainable parameters, hyperparameters from configs/selected_model.yaml (hidden_dims [32, 16], dropout 0.1, learning_rate 0.003). No replacement was considered after viewing evaluation results (D-018 #9).
+- Change control: no change to the architecture, features or shared training budget without a new decision and a re-run of all baselines.
+- Mask semantics (SPEC_ISSUES #21): the frozen MLP uses fixed 20-lag windows, so there is no timestep padding. Spec 6.3.2 masking is implemented as a per-sample boolean mask (True = real row) in src/driftcl/models/batching.py: SampleBatch, collate_samples (pads with whole dummy rows: zeros, series slot 0, mask False), masked_l1_loss (torch.where based; mask=None is exactly F.l1_loss) and masked_mean (the shared reduction for the M7 Fisher). Merged in PR #12 (slice 4a, commit 8452bce).
+- Verified by tests: padding invariance of the loss, of all 7 parameter gradients and of the per-sample Fisher reduction (vmap + masked_mean) on the real SharedBackboneForecasterNet; padded-row contents (+/-1e6, other series slots) change neither loss nor gradients; NaN/inf in masked rows do not leak forward or backward. Train-mode invariance holds with dropout 0.0; with dropout > 0 the RNG stream depends on the batch shape, so exact invariance holds only in eval mode (the mode the Fisher pass uses).
+- EWC scope (M7): backbone.layers.* only; series_embedding and the per-series heads (head_weights, head_biases) adapt freely and carry no penalty.
+- AdamW weight decay on unused embedding/head slots is a documented property, unchanged (shrink per step = lr x weight_decay = 3e-7); changing it would alter the reported baseline numbers.
+- Cold-start head for new series (spec 6.3.1) is deferred to M6/M7 as a separate code path (spec section 12 item 19); open item.
+- Baseline code: src/driftcl/baselines/neural.py is intentionally NOT routed through the shared collate. It trains with nn.L1Loss on unpadded batches (the mask would always be all True), test_fit_uses_l1_criterion pins this, and the M3 baseline numbers stay tied to unchanged code. The shared collate/mask is used by the M7 EWC, replay and Fisher paths, where variable-size batches occur.
+- Whether sharing helps is tested by the pre-declared per-series-only variant (M8) and reported either way (D-020 #5).
+Status: accepted (confirmed at the M4 freeze, 2026-11-16).
 
 ## D-005 Experiment tracking
 MLflow with SQLite backend (`sqlite:///mlflow.db`), local artifacts. No remote server.
@@ -92,12 +102,12 @@ Decision:
 5. Empty ticks: Any business day with zero active records emits `TickEvent(tick=t, date=d, records=())`.
 6. Construction-time validation: The simulator inspects input DataFrames at initialization to fail fast on malformed data (schema mismatch, weekend timestamps, dates outside the axis, duplicate records, non-contiguous series). This check is read-only and does not announce series early or shape emitted values.
 7. Declared limitation: Cohort selection (`cohort: core | extended | sparse`) queries tiers computed over the full historical period (hindsight), which is a declared evaluation limitation.
-Status: accepted (D-015 accepted on 2026-11-12; supervisor consultation pending).
+Status: accepted (D-015 accepted on 2026-11-12; supervisor consultation pending). Update (2026-11-16): see D-019; the supervisor delegated these decisions to the team on 2026-11-15, so no consultation is pending.
 
 ## D-015 Forecast Horizon Assumption (h = 1 business day)
 Context: The spec refers to daily aggregation, demand forecasting, residuals, and next forecast, but never states an explicit numerical forecast horizon sentence (SPEC_ISSUES #16).
 Decision: The benchmark forecasting task is defined as 1-business-day-ahead daily demand forecasting (h = 1 business day). At the end of business day t, models forecast demand for business day t+1.
-Status: accepted (team agreement relayed by the project lead on 2026-11-12; supervisor not yet consulted).
+Status: accepted (team agreement relayed by the project lead on 2026-11-12; supervisor not yet consulted). Update (2026-11-16): see D-019; the supervisor delegated these decisions to the team on 2026-11-15, so no consultation is pending.
 
 ## D-016 Evaluation Metrics, Frozen Lag-5 MASE Scale, Exclusions, and Cohort Aggregation
 Context: Spec §8 requires MAE, RMSE, WAPE, and MASE and §12 #26 / Rule 22 require minimum-history exclusion, but the spec omits algebraic formulas, WAPE units, MASE pre-eval windowing and seasonal lag, degenerate-input handling, and cross-series aggregation (SPEC_ISSUES #18, #19). Also note target `demand = max(demand_net, 0)` (D-009), where raw calendar-day aggregation in DATA_PROFILE §6 has 496 of 69,915 series-days with net demand < 0 (0.709%).
@@ -119,7 +129,7 @@ Decision:
 4. Side-by-side D-013 reporting (`d013_trailing_zero_days = 30`): Stage 2 defaults to `apply_d013_mask=False` (D-012). When `series_meta_df` is provided, `score_forecast_result` / `evaluate_forecaster` compute unmasked and D-013-masked (`trailing_zero_days > 30`, active window `<= last_date`) reports from identical Stage 1 `forecasts` across tiers present in `series_meta_df` plus `"all"`, requiring `primary_tier` (default `"core"`) to exist.
 5. Reference forecasters (`src/driftcl/baselines/reference.py`): `"persistence"` forecasts each series' last observed demand; `"seasonal-naive"` forecasts lag-5 demand (`buf[0]`) once 5 observations exist and falls back to persistence (`buf[-1]`) during cold start (`< 5` observations).
 6. Declared limitations: `d013_mask` uses full-window hindsight (`series_meta.last_date`) as permitted only for retrospective Stage 2 diagnostics (D-014); no accuracy figures are recorded until logged runs exist (Rule 23).
-Status: accepted (D-013 accepted 2026-11-12; supervisor consultation on D-015 pending).
+Status: accepted (D-013 accepted 2026-11-12; supervisor consultation on D-015 pending). Update (2026-11-16): see D-019; the supervisor delegated these decisions to the team on 2026-11-15, so no consultation is pending.
 
 ## D-018 Pre-registered M3 Baseline Protocol
 Context: Objective 4 / §11 Phase 3 specify Static, Full Retrain, and Naive Retrain baselines without defining M3 update cadence, "new data only" window length, scaler policy, or shared training budget (`SPEC_ISSUES #20`), and M3 uses the provisional D-004 architecture ahead of M4 confirmation.
@@ -138,3 +148,39 @@ Evaluation outcome (recorded 2026-11-15):
 - 17 finished evaluation runs logged to MLflow experiment `driftcl-evaluation` under `phase=evaluation`.
 - Full headline table, per-run MASE records, timings and provenance are documented in `docs/results/baseline_benchmark.md`.
 Status: accepted.
+
+## D-019 Supervisor delegation, forecast horizons and protocol additions
+Context: after the M3 baseline results the team asked the supervisor to confirm four design points (horizon, protocol, architecture, framing). On 2026-11-15 the supervisor replied that she has little domain knowledge of the project and delegated the decisions to the team: do what is best for the project and what can be demonstrated at the end; best does not mean easy; it must be achievable. D-019, D-020, D-021 and the D-004 closing entry are therefore team decisions under that delegation. They are not a supervisor confirmation.
+Decision:
+1. Primary horizon: h = 1 business day stays the single primary horizon (D-015), locked. The detect -> retrain loop needs fast 1-step residuals (ADWIN runs on 1-step residuals). The primary horizon is never changed after seeing results.
+2. Secondary horizon, declared before any h = 5 run exists: h = 5 business days, direct strategy (the same frozen architecture and lag inputs, one separate model per horizon, target = demand at t + 5), evaluated for all methods in M10, tier T1. Purpose: test whether the case for retraining grows with the horizon. It is cut first if time is short and then stated as a limitation.
+3. Protocol additions (the 2012 warm-up, the 2013-01-01 evaluation start, the 41-series core headline and the all-94-series stream stay as in D-017):
+   (a) all three tiers are reported in every results table (core stays the locked headline; per-tier metrics are already logged);
+   (b) the natural-drift evaluation population is chosen in M5 by a screening procedure declared in advance and run across all 94 series, before any continual-learning result is seen; reports distinguish all series, core and drift segments;
+   (c) uncertainty: the seed standard deviation covers initialisation noise only; paired block-bootstrap 95% confidence intervals (resampling week blocks and series) are computed from the logged forecasts.parquet artifacts (no retraining) for every pairwise MASE difference, and a ranking claim is made only if the interval excludes zero;
+   (d) compute is measured as optimizer steps / samples processed and fit wall time, not whole-process time (the whole-process timings in docs/results/baseline_benchmark.md include process start-up and are only a rough indication);
+   (e) "single dataset" is stated as a limitation; a second public retail dataset is tier T2 and only if M10 finishes early.
+Alternatives rejected: changing the primary horizon after the baselines were run; reporting only the seed standard deviation.
+Status: accepted (2026-11-15, team decision under the supervisor's delegation).
+
+## D-020 Decision-map framing, pre-declared "justified" criterion and drift-triggered comparator
+Context: the headroom at h = 1 is small (docs/results/baseline_benchmark.md), so the contribution cannot be "beats full retrain". The current baselines retrain periodically on all series, so forgetting cannot show up in them (the spec's Naive Retrain on New Data Only is realised periodically in M3 under D-018).
+Decision:
+1. Deliverable: a decision map, not a single number: accuracy (absolute MASE and the fraction of the static -> full-retrain gap closed), compute (D-019 3d) and retention (forgetting on non-drifted series) across drift regimes: natural segments (primary) and synthetic injections at several severities (secondary, spec 5.3).
+2. Reference point: periodic naive-retrain closes about 74% of the static -> full-retrain gap on the core headline at h = 1 (derived from the logged means; compute to be re-measured under D-019 3d).
+3. Pre-declared meaning of "justified" in a drift regime: the drift-triggered EWC + replay method is justified there if (i) it is not Pareto-dominated on (accuracy, compute) by periodic naive-retrain, periodic full-retrain or the global LightGBM baseline (D-021), AND (ii) it forgets less than the matched triggered, segment-only naive fine-tune, with the bootstrap interval (D-019 3c) excluding zero. If no regime satisfies this, that is the reported finding.
+4. Added comparator: M6 must include a triggered, segment-only naive fine-tune (same detector, window and optimiser protocol as D-018 #4, no penalty and no replay) alongside the periodic baselines. It is the matched comparator for forgetting.
+5. Per-series test: the per-series-only variant (M8; identical features and retrain cadence, no shared backbone) is pre-declared and reported either way, to separate "sharing helps" from "EWC helps".
+6. Fallback: if the M5 screening finds fewer than 5 qualifying natural drift segments, controlled injection on real series becomes the primary continual-learning evaluation and the report says so. The threshold is set now, before any continual-learning result exists; it may be adjusted only before M10 and never after seeing M10 results.
+7. Novelty wording stays narrow (spec 2 and 13): domain transfer of online EWC + replay to retail demand, a detector-defined task boundary, and the empirical characterisation above.
+Status: accepted (2026-11-15, team decision under the supervisor's delegation).
+
+## D-021 Global LightGBM baseline pulled forward (M8a); supersedes the cadence in D-002
+Context: D-002 chose LightGBM retrained weekly. Whether a tuned tree model beats the small MLP shapes the whole narrative, so it should be known early.
+Decision:
+1. A global LightGBM baseline (one model over all series, series id plus the same lag and calendar features as the MLP, h = 1) is built right after M4 as "M8a" and run through the same harness and metrics. Per-series variants stay in M8.
+2. Retrain cadence: every retrain_every_days (= 20 business days) at the same ticks as the MLP baselines (D-018), replacing "weekly" in D-002, so the comparison is about the model family and not the update schedule.
+3. Pre-registration: any hyperparameter choice uses warm-up data only (ticks 0..260, the same split as D-004); the model config is committed before any phase=evaluation run (D-018 #9).
+4. Whatever the result, it is reported (rule 20 in .agents/rules/03-ml-invariants.md); if it wins, that is a finding.
+Alternatives rejected: leaving LightGBM to M8 (too late, the narrative would be decided without it); a weekly cadence (confounds the model family with the update frequency).
+Status: accepted (2026-11-15, team decision under the supervisor's delegation).
