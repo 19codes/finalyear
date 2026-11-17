@@ -190,3 +190,18 @@ Context: Neural baseline reproducibility previously risked reliance on global RN
 Decision: Determinism is achieved with isolated per-fit generators (make_fit_generator(seed, fit_index)) and explicit dropout generators passed directly to network and training loops, verified by tests (test_static_baseline_determinism_global_rng_and_seed_sensitivity, test_determinism_full_and_naive_baselines, and the truncation-invariance tests in tests/test_baselines_neural.py and tests/test_harness.py). reproducibility.set_seed is kept for scripts and CLIs that need global seeding, but the baselines do not depend on it.
 Alternatives rejected: relying solely on global torch.manual_seed; re-seeding the global RNG before every fit.
 Status: accepted (2026-11-17, team decision under the supervisor's delegation).
+
+## D-023 Compute and provenance logging contract
+Context: Under D-019 3d and rule 02, MLflow evaluation runs must record data provenance and fine-grained compute metrics rather than coarse whole-process timings.
+Decision:
+1. Metric names and definitions:
+   - `fit_wall_time_seconds`: accumulated wall-clock time spent inside forecaster fit calls (`fit_on_history`). Fit time is a strict subset of evaluation time (`eval_time_seconds`) and is never added to it.
+   - `optimizer_steps_total`: total number of `optimizer.step()` executions across all fits.
+   - `train_samples_total`: total training samples processed across all epochs and fits (`sum(epochs * n_samples)`). Fits with no training windows contribute zero steps and zero samples.
+2. Provenance parameters:
+   - `data_series_sha256`: lowercase SHA-256 hex digest of `processed_dir/series.parquet`.
+   - `data_series_meta_sha256`: lowercase SHA-256 hex digest of `processed_dir/series_meta.parquet`.
+3. Scope: Neural baseline forecasters expose these compute accumulators; reference baselines (`persistence`, `seasonal-naive`) do not and omit these metrics. M8a LightGBM must expose equivalent attributes (with its own definitions of steps and samples fixed in the M8a plan).
+4. Historical runs: The 17 evaluation runs logged prior to H2 lack these keys; their data hashes are preserved in `docs/PROJECT_STATE.md`.
+Alternatives rejected: logging whole-process wall time as compute; summing fit time and eval time.
+Status: accepted (2026-11-17, team decision under the supervisor's delegation).

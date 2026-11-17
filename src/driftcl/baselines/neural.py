@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import time
 from collections.abc import Mapping
 from dataclasses import dataclass
 
@@ -82,6 +83,9 @@ class BaseMLPForecaster:
         self._fit_count = 0
         self.neural_forecast_count = 0
         self.fallback_forecast_count = 0
+        self._fit_wall_time_seconds_total: float = 0.0
+        self._optimizer_steps_total: int = 0
+        self._train_samples_total: int = 0
 
     @property
     def series_to_idx(self) -> dict[SeriesKey, int]:
@@ -98,6 +102,18 @@ class BaseMLPForecaster:
     @property
     def net(self) -> SharedBackboneForecasterNet | None:
         return self._net
+
+    @property
+    def fit_wall_time_seconds_total(self) -> float:
+        return self._fit_wall_time_seconds_total
+
+    @property
+    def optimizer_steps_total(self) -> int:
+        return self._optimizer_steps_total
+
+    @property
+    def train_samples_total(self) -> int:
+        return self._train_samples_total
 
     def update(self, event: TickEvent) -> None:
         """Ingest all demand records observed at `event.tick` strictly in causal order."""
@@ -186,94 +202,101 @@ class BaseMLPForecaster:
         reset_weights: bool = True,
     ) -> None:
         """Fit (or warm-start) the MLP strictly on history with `tick <= fit_tick`."""
-        # Restrict strictly to series already observed up to `fit_tick` (first-seen order
-        # across fits because `_series_to_idx` never re-assigns existing keys).
-        eligible_series = sorted(
-            (
-                sid
-                for sid in self._observed_series
-                if self._ticks[sid] and self._ticks[sid][0] <= fit_tick
-            ),
-            key=lambda sid: (self._ticks[sid][0], sid),
-        )
+        t0 = time.perf_counter()
+        try:
+            # Restrict strictly to series already observed up to `fit_tick` (first-seen order
+            # across fits because `_series_to_idx` never re-assigns existing keys).
+            eligible_series = sorted(
+                (
+                    sid
+                    for sid in self._observed_series
+                    if self._ticks[sid] and self._ticks[sid][0] <= fit_tick
+                ),
+                key=lambda sid: (self._ticks[sid][0], sid),
+            )
 
-        all_windows: list[TrainingWindow] = []
-        for sid in eligible_series:
-            all_windows.extend(
-                self.build_training_windows(
-                    sid,
-                    min_target_tick=target_start_tick,
-                    max_target_tick=fit_tick,
+            all_windows: list[TrainingWindow] = []
+            for sid in eligible_series:
+                all_windows.extend(
+                    self.build_training_windows(
+                        sid,
+                        min_target_tick=target_start_tick,
+                        max_target_tick=fit_tick,
+                    )
                 )
+
+            gen = make_fit_generator(self.seed, self._fit_count)
+            self._fit_count += 1
+
+            if reset_weights or self._net is None:
+                self._net = SharedBackboneForecasterNet(
+                    lag_window=self.model_config.lag_window,
+                    calendar_dim=CALENDAR_DIM,
+                    series_embed_dim=self.model_config.series_embed_dim,
+                    hidden_dims=self.model_config.hidden_dims,
+                    dropout=self.model_config.dropout,
+                    max_series_capacity=self.model_config.max_series_capacity,
+                )
+                self._net.reset_parameters(generator=gen)
+
+            if not all_windows:
+                self._net.eval()
+                return
+
+            # Freeze scalers and assign incremental head indices ONLY for series with
+            # training windows up to `fit_tick`. Newly encountered series without full
+            # windows stay on persistence.
+            window_series = sorted(
+                {w.series_id for w in all_windows},
+                key=lambda sid: (self._ticks[sid][0], sid),
             )
+            for sid in window_series:
+                self._assign_series_index(sid)
+                self._fit_frozen_scaler_if_missing(sid, fit_tick=fit_tick)
 
-        gen = make_fit_generator(self.seed, self._fit_count)
-        self._fit_count += 1
+            n_samples = len(all_windows)
+            lag_w = self.model_config.lag_window
+            lags_np = np.empty((n_samples, lag_w), dtype=np.float32)
+            cals_np = np.empty((n_samples, CALENDAR_DIM), dtype=np.float32)
+            sidx_np = np.empty(n_samples, dtype=np.int64)
+            targets_np = np.empty(n_samples, dtype=np.float32)
 
-        if reset_weights or self._net is None:
-            self._net = SharedBackboneForecasterNet(
-                lag_window=self.model_config.lag_window,
-                calendar_dim=CALENDAR_DIM,
-                series_embed_dim=self.model_config.series_embed_dim,
-                hidden_dims=self.model_config.hidden_dims,
-                dropout=self.model_config.dropout,
-                max_series_capacity=self.model_config.max_series_capacity,
+            for i, win in enumerate(all_windows):
+                scaler = self._scalers[win.series_id]
+                lags_np[i] = (win.lags - scaler.mean) / scaler.scale
+                cals_np[i] = win.calendar
+                sidx_np[i] = self._series_to_idx[win.series_id]
+                targets_np[i] = (win.target - scaler.mean) / scaler.scale
+
+            lags_t = torch.from_numpy(lags_np)
+            cals_t = torch.from_numpy(cals_np)
+            sidx_t = torch.from_numpy(sidx_np)
+            targets_t = torch.from_numpy(targets_np)
+
+            optimizer = torch.optim.AdamW(
+                self._net.parameters(),
+                lr=self.model_config.learning_rate,
+                weight_decay=self.model_config.weight_decay,
             )
-            self._net.reset_parameters(generator=gen)
+            criterion = nn.L1Loss()
 
-        if not all_windows:
+            self._net.train()
+            batch_size = self.model_config.batch_size
+            self._train_samples_total += self.model_config.epochs * n_samples
+            for _ in range(self.model_config.epochs):
+                perm = torch.randperm(n_samples, generator=gen)
+                for start in range(0, n_samples, batch_size):
+                    idx = perm[start : start + batch_size]
+                    optimizer.zero_grad()
+                    preds = self._net(lags_t[idx], cals_t[idx], sidx_t[idx], generator=gen)
+                    loss = criterion(preds, targets_t[idx])
+                    loss.backward()
+                    optimizer.step()
+                    self._optimizer_steps_total += 1
+
             self._net.eval()
-            return
-
-        # Freeze scalers and assign incremental head indices ONLY for series with training windows
-        # up to `fit_tick`. Newly encountered series without full windows stay on persistence.
-        window_series = sorted(
-            {w.series_id for w in all_windows},
-            key=lambda sid: (self._ticks[sid][0], sid),
-        )
-        for sid in window_series:
-            self._assign_series_index(sid)
-            self._fit_frozen_scaler_if_missing(sid, fit_tick=fit_tick)
-
-        n_samples = len(all_windows)
-        lag_w = self.model_config.lag_window
-        lags_np = np.empty((n_samples, lag_w), dtype=np.float32)
-        cals_np = np.empty((n_samples, CALENDAR_DIM), dtype=np.float32)
-        sidx_np = np.empty(n_samples, dtype=np.int64)
-        targets_np = np.empty(n_samples, dtype=np.float32)
-
-        for i, win in enumerate(all_windows):
-            scaler = self._scalers[win.series_id]
-            lags_np[i] = (win.lags - scaler.mean) / scaler.scale
-            cals_np[i] = win.calendar
-            sidx_np[i] = self._series_to_idx[win.series_id]
-            targets_np[i] = (win.target - scaler.mean) / scaler.scale
-
-        lags_t = torch.from_numpy(lags_np)
-        cals_t = torch.from_numpy(cals_np)
-        sidx_t = torch.from_numpy(sidx_np)
-        targets_t = torch.from_numpy(targets_np)
-
-        optimizer = torch.optim.AdamW(
-            self._net.parameters(),
-            lr=self.model_config.learning_rate,
-            weight_decay=self.model_config.weight_decay,
-        )
-        criterion = nn.L1Loss()
-
-        self._net.train()
-        batch_size = self.model_config.batch_size
-        for _ in range(self.model_config.epochs):
-            perm = torch.randperm(n_samples, generator=gen)
-            for start in range(0, n_samples, batch_size):
-                idx = perm[start : start + batch_size]
-                optimizer.zero_grad()
-                preds = self._net(lags_t[idx], cals_t[idx], sidx_t[idx], generator=gen)
-                loss = criterion(preds, targets_t[idx])
-                loss.backward()
-                optimizer.step()
-
-        self._net.eval()
+        finally:
+            self._fit_wall_time_seconds_total += time.perf_counter() - t0
 
     def _has_contiguous_inference_window(self, sid: SeriesKey) -> bool:
         ticks = self._ticks[sid]

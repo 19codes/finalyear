@@ -70,6 +70,7 @@ def _small_model_cfg(
     dropout: float = 0.0,
     weight_decay: float = 0.0,
     epochs: int = 6,
+    batch_size: int = 8,
 ) -> ModelConfig:
     return ModelConfig(
         lag_window=lag_window,
@@ -81,7 +82,7 @@ def _small_model_cfg(
         learning_rate=0.01,
         weight_decay=weight_decay,
         epochs=epochs,
-        batch_size=8,
+        batch_size=batch_size,
     )
 
 
@@ -1881,3 +1882,118 @@ def test_training_windows_per_series_standardization(monkeypatch: pytest.MonkeyP
 
     assert torch.allclose(captured_lags[0], expected_lags)
     assert torch.allclose(captured_targets[0], expected_target)
+
+
+# 39. Counter arithmetic on small synthetic series with partial last batch
+def test_counter_arithmetic_partial_batch() -> None:
+    # 8 business days (ticks 0..7), lag_window = 3
+    # Windows generated: target ticks 3, 4, 5, 6, 7 -> exactly n_samples = 5
+    df, data_cfg, _ = _build_series_df(
+        {("Cat_A", "W1"): [(t, 10 + t) for t in range(8)]},
+        num_days=8,
+    )
+    eval_cfg = EvaluationConfig(
+        eval_start_tick=7,
+        min_history_days=2,
+        min_eval_days=1,
+        mase_seasonal_period=1,
+        mase_warmup_days=None,
+    )
+    epochs = 3
+    batch_size = 2
+    # n_samples = 5, ceil(5 / 2) = 3 batches per epoch
+    # expected steps = 3 * 3 = 9
+    # expected train samples = 3 * 5 = 15
+    model_cfg = _small_model_cfg(lag_window=3, epochs=epochs, batch_size=batch_size)
+    forecaster = BaseMLPForecaster(model_cfg, eval_cfg, seed=42)
+    for event in StreamSimulator(df, data_config=data_cfg):
+        forecaster.update(event)
+
+    forecaster.fit_on_history(fit_tick=7, reset_weights=True)
+
+    expected_steps = epochs * math.ceil(5 / batch_size)
+    expected_samples = epochs * 5
+    assert forecaster.optimizer_steps_total == expected_steps
+    assert forecaster.train_samples_total == expected_samples
+
+
+# 40. Counter accumulation over multiple fits (including zero-window fit adding zero)
+def test_counter_accumulation_over_multiple_fits() -> None:
+    # 10 business days: ticks 0..9, lag_window = 3
+    df, data_cfg, _ = _build_series_df(
+        {("Cat_A", "W1"): [(t, 10 + t) for t in range(10)]},
+        num_days=10,
+    )
+    eval_cfg = EvaluationConfig(
+        eval_start_tick=9,
+        min_history_days=2,
+        min_eval_days=1,
+        mase_seasonal_period=1,
+        mase_warmup_days=None,
+    )
+    epochs = 2
+    batch_size = 3
+    model_cfg = _small_model_cfg(lag_window=3, epochs=epochs, batch_size=batch_size)
+    forecaster = BaseMLPForecaster(model_cfg, eval_cfg, seed=42)
+    events = list(StreamSimulator(df, data_config=data_cfg))
+    for ev in events[:6]:  # ticks 0..5
+        forecaster.update(ev)
+
+    # Fit 1 at tick 5: target ticks 3, 4, 5 -> n_samples = 3
+    # batches per epoch = ceil(3/3) = 1 -> steps = 2 * 1 = 2, samples = 2 * 3 = 6
+    forecaster.fit_on_history(fit_tick=5, reset_weights=True)
+    assert forecaster.optimizer_steps_total == 2
+    assert forecaster.train_samples_total == 6
+
+    # Fit 2 with no windows (target_start_tick=6 > fit_tick=5):
+    # Adds exactly 0 steps and 0 samples
+    forecaster.fit_on_history(fit_tick=5, target_start_tick=6, reset_weights=False)
+    assert forecaster.optimizer_steps_total == 2
+    assert forecaster.train_samples_total == 6
+
+    # Ingest remaining events (ticks 6..9)
+    for ev in events[6:]:
+        forecaster.update(ev)
+
+    # Fit 3 at tick 9 with target_start_tick=6:
+    # target ticks 6, 7, 8, 9 -> n_samples = 4
+    # batches per epoch = ceil(4/3) = 2 -> new steps = 2 * 2 = 4, new samples = 2 * 4 = 8
+    # cumulative steps = 2 + 4 = 6, cumulative samples = 6 + 8 = 14
+    forecaster.fit_on_history(fit_tick=9, target_start_tick=6, reset_weights=False)
+    assert forecaster.optimizer_steps_total == 6
+    assert forecaster.train_samples_total == 14
+
+
+# 41. Fit wall time accumulation with deterministic fake clock
+def test_fit_wall_time_accumulation_with_fake_clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    df, data_cfg, _ = _build_series_df(
+        {("Cat_A", "W1"): [(t, 10 + t) for t in range(6)]},
+        num_days=6,
+    )
+    eval_cfg = EvaluationConfig(
+        eval_start_tick=5,
+        min_history_days=2,
+        min_eval_days=1,
+        mase_seasonal_period=1,
+        mase_warmup_days=None,
+    )
+    model_cfg = _small_model_cfg(lag_window=3, epochs=1)
+    forecaster = BaseMLPForecaster(model_cfg, eval_cfg, seed=42)
+    for event in StreamSimulator(df, data_config=data_cfg):
+        forecaster.update(event)
+
+    import driftcl.baselines.neural as neural_mod
+
+    # Simulated deterministic clock: returns ticks advancing by 1.25s then 2.75s
+    clock_values = [10.0, 11.25, 20.0, 22.75]
+    clock_iter = iter(clock_values)
+
+    monkeypatch.setattr(neural_mod.time, "perf_counter", lambda: next(clock_iter))
+
+    # Fit 1: duration = 11.25 - 10.0 = 1.25s
+    forecaster.fit_on_history(fit_tick=5, reset_weights=True)
+    assert forecaster.fit_wall_time_seconds_total == pytest.approx(1.25)
+
+    # Fit 2: duration = 22.75 - 20.0 = 2.75s -> total = 1.25 + 2.75 = 4.0s
+    forecaster.fit_on_history(fit_tick=5, reset_weights=True)
+    assert forecaster.fit_wall_time_seconds_total == pytest.approx(4.0)
