@@ -219,7 +219,7 @@ def run_selection(
             config=cand_cfg,
             phase="selection",
             tracking_uri=tracking_uri,
-            artifact_dir=artifact_dir or getattr(config.paths, "artifacts_dir", None),
+            artifact_dir=artifact_dir,
             git_sha=resolved_git_sha,
             git_clean=git_clean,
             run_name=f"candidate_{idx}",

@@ -2,15 +2,19 @@
 
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
 from typing import Any, cast
 
 import pandas as pd
 import pytest
+import yaml
 from scripts.run_baseline import (
     RepoState,
     check_evaluate_guard,
+    compute_file_sha256,
     execute_selection,
+    main,
 )
 
 from driftcl.config import (
@@ -807,3 +811,136 @@ def test_cli_selection_and_evaluate_evidence_trail(tmp_path: Path) -> None:
     assert eval_run.data.tags.get("git_clean") == "true"
     assert eval_run.info.artifact_uri is not None
     assert eval_run.info.artifact_uri.startswith(expected_art_base)
+
+
+def test_compute_file_sha256_helper(tmp_path: Path) -> None:
+    test_file = tmp_path / "sample.bin"
+    payload = b"driftcl baseline reproducible hashing test bytes"
+    test_file.write_bytes(payload)
+    expected_hash = hashlib.sha256(payload).hexdigest().lower()
+    actual_hash = compute_file_sha256(test_file)
+    assert actual_hash == expected_hash
+
+
+def test_cli_evaluate_logs_data_hashes_and_compute_metrics(tmp_path: Path) -> None:
+    from mlflow import MlflowClient
+
+    df, meta_df, project_cfg = _build_test_stream_data(num_days=270)
+    proc_dir = tmp_path / "processed"
+    proc_dir.mkdir(parents=True, exist_ok=True)
+    df.to_parquet(proc_dir / "series.parquet", index=False)
+    meta_df.to_parquet(proc_dir / "series_meta.parquet", index=False)
+
+    expected_series_sha = (
+        hashlib.sha256((proc_dir / "series.parquet").read_bytes()).hexdigest().lower()
+    )
+    expected_meta_sha = (
+        hashlib.sha256((proc_dir / "series_meta.parquet").read_bytes()).hexdigest().lower()
+    )
+
+    selected_yaml = tmp_path / "selected.yaml"
+    selected_yaml.write_text(
+        yaml.safe_dump(
+            {
+                "model": {
+                    "hidden_dims": [32, 16],
+                    "learning_rate": 0.003,
+                    "dropout": 0.1,
+                    "lag_window": 3,
+                    "series_embed_dim": 4,
+                    "max_series_capacity": 16,
+                    "epochs": 1,
+                    "batch_size": 32,
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    tracking_uri = f"sqlite:///{tmp_path / 'provenance_mlflow.db'}"
+    proj_cfg_path = tmp_path / "project.yaml"
+    cfg_dict = project_cfg.model_dump(mode="json")
+    cfg_dict["paths"]["processed_dir"] = str(proc_dir)
+    cfg_dict["paths"]["mlflow_uri"] = tracking_uri
+    proj_cfg_path.write_text(yaml.safe_dump(cfg_dict), encoding="utf-8")
+
+    def prov_provider(p: Path) -> RepoState:
+        return RepoState(
+            is_clean=True,
+            is_committed=True,
+            git_sha="sha_prov_test",
+            file_exists=True,
+            file_sha256="fake_sha",
+        )
+
+    # 1. Neural model (static): logs data hashes and compute metrics
+    ret_static = main(
+        [
+            "--mode",
+            "evaluate",
+            "--model",
+            "static",
+            "--seed",
+            "42",
+            "--selected-model",
+            str(selected_yaml),
+            "--config",
+            str(proj_cfg_path),
+            "--tracking-uri",
+            tracking_uri,
+            "--artifact-dir",
+            str(tmp_path / "artifacts"),
+        ],
+        repo_state_provider=prov_provider,
+    )
+    assert ret_static == 0
+
+    client = MlflowClient(tracking_uri=tracking_uri)
+    exp = client.get_experiment_by_name("driftcl-evaluation")
+    assert exp is not None
+    runs = client.search_runs(experiment_ids=[exp.experiment_id])
+    assert len(runs) == 1
+    static_run = runs[0]
+
+    assert static_run.data.params.get("data_series_sha256") == expected_series_sha
+    assert static_run.data.params.get("data_series_meta_sha256") == expected_meta_sha
+    assert "fit_wall_time_seconds" in static_run.data.metrics
+    assert static_run.data.metrics["fit_wall_time_seconds"] > 0
+    assert "optimizer_steps_total" in static_run.data.metrics
+    assert static_run.data.metrics["optimizer_steps_total"] > 0
+    assert "train_samples_total" in static_run.data.metrics
+    assert static_run.data.metrics["train_samples_total"] > 0
+
+    # 2. Persistence model: logs data hashes, but compute metrics must be ABSENT
+    ret_persistence = main(
+        [
+            "--mode",
+            "evaluate",
+            "--model",
+            "persistence",
+            "--seed",
+            "42",
+            "--selected-model",
+            str(selected_yaml),
+            "--config",
+            str(proj_cfg_path),
+            "--tracking-uri",
+            tracking_uri,
+            "--artifact-dir",
+            str(tmp_path / "artifacts"),
+        ],
+        repo_state_provider=prov_provider,
+    )
+    assert ret_persistence == 0
+
+    runs_after = client.search_runs(experiment_ids=[exp.experiment_id])
+    assert len(runs_after) == 2
+    persist_run = (
+        runs_after[0] if runs_after[0].info.run_id != static_run.info.run_id else runs_after[1]
+    )
+
+    assert persist_run.data.params.get("data_series_sha256") == expected_series_sha
+    assert persist_run.data.params.get("data_series_meta_sha256") == expected_meta_sha
+    assert "fit_wall_time_seconds" not in persist_run.data.metrics
+    assert "optimizer_steps_total" not in persist_run.data.metrics
+    assert "train_samples_total" not in persist_run.data.metrics

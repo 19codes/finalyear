@@ -41,6 +41,15 @@ class RepoState:
     file_sha256: str | None = None
 
 
+def compute_file_sha256(path: Path) -> str:
+    """Compute lowercase SHA-256 hex digest of a file in binary chunks."""
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        while chunk := f.read(65536):
+            h.update(chunk)
+    return h.hexdigest().lower()
+
+
 def get_git_repo_state(selected_file_path: Path) -> RepoState:
     """Inspect local git repository state and file commit status."""
     repo_dir = selected_file_path.parent
@@ -257,7 +266,7 @@ def main(
             cfg,
             out_path=args.out,
             tracking_uri=effective_tracking_uri,
-            artifact_dir=args.artifact_dir or getattr(cfg.paths, "artifacts_dir", None),
+            artifact_dir=args.artifact_dir,
             git_sha=repo_state.git_sha,
             git_clean=repo_state.is_clean,
         )
@@ -271,6 +280,11 @@ def main(
 
         if not parquet_path.is_file() or not meta_path.is_file():
             raise FileNotFoundError(f"Processed dataset files not found in {processed_dir}")
+
+        data_hashes = {
+            "data_series_sha256": compute_file_sha256(parquet_path),
+            "data_series_meta_sha256": compute_file_sha256(meta_path),
+        }
 
         meta_df = pq.read_table(meta_path).to_pandas()
         seeds = [int(s.strip()) for s in args.seed.split(",") if s.strip()]
@@ -291,18 +305,30 @@ def main(
             eval_duration = time.perf_counter() - t_start
 
             cfg_for_logging = cfg.model_copy(update={"model": selected_model_cfg})
-            effective_art_dir = args.artifact_dir or getattr(cfg.paths, "artifacts_dir", None)
+
+            extra_metrics: dict[str, float] = {}
+            for attr, key in [
+                ("fit_wall_time_seconds_total", "fit_wall_time_seconds"),
+                ("optimizer_steps_total", "optimizer_steps_total"),
+                ("train_samples_total", "train_samples_total"),
+            ]:
+                val = getattr(forecaster, attr, None)
+                if val is not None:
+                    extra_metrics[key] = float(val)
+
             run_id = log_evaluation_report(
                 report=report,
                 forecaster=forecaster,
                 config=cfg_for_logging,
                 phase="evaluation",
                 tracking_uri=args.tracking_uri,
-                artifact_dir=effective_art_dir,
+                artifact_dir=args.artifact_dir,
                 git_sha=repo_state.git_sha,
                 git_clean=repo_state.is_clean,
                 selected_model_path=args.selected_model,
                 eval_time_seconds=eval_duration,
+                extra_params=data_hashes,
+                extra_metrics=extra_metrics or None,
             )
             print(f"Logged evaluation run {run_id} (model={args.model}, seed={seed})")
 
