@@ -4,8 +4,10 @@ from pathlib import Path
 
 import pandas as pd
 import pytest
+import yaml
 from pydantic import ValidationError
 
+from driftcl.baselines.selection import load_selected_model_config
 from driftcl.config import (
     BaselinesConfig,
     DataConfig,
@@ -188,10 +190,10 @@ def test_model_baselines_selection_config_validation() -> None:
     assert cfg.model.lag_window == 20
     assert cfg.model.series_embed_dim == 8
     assert cfg.model.hidden_dims == (32, 16)
-    assert cfg.model.dropout == 0.0
+    assert cfg.model.dropout == 0.1
     assert cfg.model.max_series_capacity == 128
     assert cfg.model.loss == "l1"
-    assert cfg.model.learning_rate == pytest.approx(0.001)
+    assert cfg.model.learning_rate == pytest.approx(0.003)
     assert cfg.model.weight_decay == pytest.approx(0.0001)
     assert cfg.model.epochs == 15
     assert cfg.model.batch_size == 1024
@@ -251,4 +253,97 @@ def test_model_baselines_selection_config_validation() -> None:
             selection=SelectionConfig(
                 train_end_tick=20, val_start_tick=21, val_end_tick=260, grid=(valid_item,)
             ),
+        )
+
+
+def test_forbid_extra_keys_in_typed_configs() -> None:
+    # 1. Direct model instantiations with unknown keys reject extra fields
+    with pytest.raises(ValidationError, match="extra_forbidden"):
+        PathsConfig(extra_param=123)  # type: ignore[call-arg]
+
+    with pytest.raises(ValidationError, match="extra_forbidden"):
+        DataConfig(extra_param=123)  # type: ignore[call-arg]
+
+    with pytest.raises(ValidationError, match="extra_forbidden"):
+        SimulatorConfig(extra_param=123)  # type: ignore[call-arg]
+
+    with pytest.raises(ValidationError, match="extra_forbidden"):
+        EvaluationConfig(extra_param=123)  # type: ignore[call-arg]
+
+    with pytest.raises(ValidationError, match="extra_forbidden"):
+        ModelConfig(extra_param=123)  # type: ignore[call-arg]
+
+    with pytest.raises(ValidationError, match="extra_forbidden"):
+        BaselinesConfig(extra_param=123)  # type: ignore[call-arg]
+
+    with pytest.raises(ValidationError, match="extra_forbidden"):
+        SelectionConfigItem(
+            hidden_dims=(32, 16),
+            dropout=0.0,
+            learning_rate=0.001,
+            extra_param=123,  # type: ignore[call-arg]
+        )
+
+    with pytest.raises(ValidationError, match="extra_forbidden"):
+        SelectionConfig(extra_param=123)  # type: ignore[call-arg]
+
+    with pytest.raises(ValidationError, match="extra_forbidden"):
+        ProjectConfig(extra_param=123)  # type: ignore[call-arg]
+
+    # 2. Nested unknown key within typed section of ProjectConfig raises ValidationError
+    with pytest.raises(ValidationError, match="extra_forbidden"):
+        ProjectConfig(paths={"extra_param": 123})  # type: ignore[arg-type]
+
+    # 3. Untyped sections still accept arbitrary keys
+    cfg = ProjectConfig(
+        reference_model={"custom_param": 10},
+        drift={"custom_param": 20},
+        ewc={"custom_param": 30},
+        replay={"custom_param": 40},
+        retrain={"custom_param": 50},
+        serving={"custom_param": 60},
+    )
+    assert cfg.reference_model["custom_param"] == 10
+    assert cfg.drift["custom_param"] == 20
+    assert cfg.ewc["custom_param"] == 30
+    assert cfg.replay["custom_param"] == 40
+    assert cfg.retrain["custom_param"] == 50
+    assert cfg.serving["custom_param"] == 60
+
+
+def test_real_configs_load_successfully() -> None:
+    repo_root = Path(__file__).resolve().parents[1]
+    project_cfg = load_config(repo_root / "configs" / "project.yaml")
+    assert isinstance(project_cfg, ProjectConfig)
+
+    selected_cfg = load_selected_model_config(repo_root / "configs" / "selected_model.yaml")
+    assert isinstance(selected_cfg, ModelConfig)
+
+
+def test_project_model_config_matches_selected_model() -> None:
+    repo_root = Path(__file__).resolve().parents[1]
+    project_path = repo_root / "configs" / "project.yaml"
+    selected_path = repo_root / "configs" / "selected_model.yaml"
+
+    with project_path.open("r", encoding="utf-8") as f:
+        project_raw = yaml.safe_load(f)
+    with selected_path.open("r", encoding="utf-8") as f:
+        selected_raw = yaml.safe_load(f)
+
+    assert isinstance(project_raw, dict) and "model" in project_raw
+    assert isinstance(selected_raw, dict) and "model" in selected_raw
+
+    project_model = project_raw["model"]
+    selected_model = selected_raw["model"]
+
+    assert isinstance(project_model, dict)
+    assert isinstance(selected_model, dict)
+
+    for key, val in project_model.items():
+        assert key in selected_model, (
+            f"Key '{key}' in project.yaml model missing from selected_model.yaml"
+        )
+        assert val == selected_model[key], (
+            f"Model key '{key}' mismatch: project.yaml has {val!r}, "
+            f"selected_model.yaml has {selected_model[key]!r}"
         )

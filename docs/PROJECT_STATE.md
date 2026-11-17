@@ -3,12 +3,12 @@
 Updated by the /session-handoff workflow at the end of every session. Read this first every session.
 
 ## Current milestone
-M4 - Freeze architecture (Status: COMPLETE; D-004 confirmed 2026-11-16; shared sample-level collate and mask merged in PR #12; team decisions D-019 to D-021 recorded; next: M8a global LightGBM, then the no-new-runs analysis, then M5).
+H1 - Config guards and one test gap (Status: COMPLETE; D-022 recorded; H2 next: data hash and fit-time/optimizer-step logging, then M8a).
 
 ## Completed
 - Milestone M0 completed (repo initialized, environment verified with all checks passed, pre-commit installed, smoke tests passing)
-- Decisions recorded in docs/DECISIONS.md: D-001 through D-021 (D-013 accepted; D-004 confirmed architecture freeze 2026-11-16; D-015 accepted by team agreement; D-018 pre-registered M3 baseline protocol accepted; D-019 supervisor delegation, h = 1 primary, h = 5 secondary, and protocol additions; D-020 decision-map framing, justified criterion, and drift-triggered comparator; D-021 global LightGBM baseline pulled forward as M8a with 20-business-day cadence)
-- Spec issues recorded in docs/SPEC_ISSUES.md: entries 1 through 24 (#16 amended with team delegation, #20 M3 baseline cadence/window, #21 amended with M4 sample-level boolean mask freeze, #22 multi-seed count resolved by D-018 #8, #23 drift-triggered naive fine-tune comparator in M6, #24 global LightGBM baseline pulled forward as M8a)
+- Decisions recorded in docs/DECISIONS.md: D-001 through D-022 (D-013 accepted; D-004 confirmed architecture freeze 2026-11-16; D-015 accepted by team agreement; D-018 pre-registered M3 baseline protocol accepted; D-019 supervisor delegation, h = 1 primary, h = 5 secondary, and protocol additions; D-020 decision-map framing, justified criterion, and drift-triggered comparator; D-021 global LightGBM baseline pulled forward as M8a with 20-business-day cadence; D-022 baseline determinism via isolated per-fit generators)
+- Spec issues recorded in docs/SPEC_ISSUES.md: entries 1 through 25 (#16 amended with team delegation, #20 M3 baseline cadence/window, #21 amended with M4 sample-level boolean mask freeze, #22 multi-seed count resolved by D-018 #8, #23 drift-triggered naive fine-tune comparator in M6, #24 global LightGBM baseline pulled forward as M8a, #25 dead test config keys data_dir and artifacts_dir fixed in H1)
 - Raw dataset profiled and documented in docs/DATA_PROFILE.md (including Section 7 updated with business-day active tier shift explanation)
 - Milestone M1 completed and verified:
   - `src/driftcl/data/loader.py`: `load_and_clean_csv`, `clean_demand_dataframe`, `parse_order_demand`, `CleaningReport`, `MissingDateSeriesReport`
@@ -52,14 +52,22 @@ M4 - Freeze architecture (Status: COMPLETE; D-004 confirmed 2026-11-16; shared s
   - Full documentation, provenance, per-run MASE, and analysis recorded in `docs/results/baseline_benchmark.md`.
 - Test fix PR #11 (commit 3f2edd4, merge 408523d): tests/test_run_baseline.py and tests/test_selection.py now snapshot configs/selected_model.yaml (bytes + mtime) instead of asserting it does not exist.
 - M4 slice 4a, PR #12 (commit 8452bce, merge 00225ee): src/driftcl/models/batching.py (SampleBatch, collate_samples, masked_l1_loss, masked_mean) and tests/test_batching.py (23 tests).
-- M4 closing slice (this change): D-004 closing entry, D-019 to D-021, SPEC_ISSUES #16/#21 amended and #23/#24 added, BUILD_PLAN updated (M6, M8a, M10), one extra masked_mean test.
+- M4 closing slice: D-004 closing entry, D-019 to D-021, SPEC_ISSUES #16/#21 amended and #23/#24 added, BUILD_PLAN updated (M6, M8a, M10), one extra masked_mean test.
+- Hardening slice H1 (this change):
+  - `src/driftcl/config.py`: configured all typed Pydantic models with `model_config = ConfigDict(extra="forbid")`. Untyped sections remain dicts.
+  - `configs/project.yaml`: aligned model block with `configs/selected_model.yaml` (hidden_dims [32, 16], dropout 0.1, lr 0.003, weight_decay 1e-4, epochs 15, batch_size 1024, lag_window 20, loss l1).
+  - `tests/test_config.py`: added tests that unknown keys in typed sections raise ValidationError, real configs load, and project.yaml model block equals selected_model.yaml; updated stale model asserts to frozen values.
+  - `tests/test_baselines_neural.py`: added `test_training_windows_per_series_standardization` asserting exact standardised lags and target received by net, proven to fail if mean subtraction is removed.
+  - `tests/test_run_baseline.py`: removed dead config keys `paths.data_dir` and `paths.artifacts_dir` and routed tests to tmp_path URIs (SPEC_ISSUES #25).
+  - `docs/DECISIONS.md`: added D-022 on baseline generator determinism under supervisor delegation.
 
 ## In progress / resume point
-- Next = M8a global LightGBM at h = 1 (plan first; model config committed before any evaluation run; warm-up-only tuning; D-021); then the no-new-runs analysis of logged forecasts (static vs full-retrain over time and by tier, all tiers, paired block-bootstrap CIs; needs the local mlartifacts); then M5 (holiday calendar SPEC_ISSUES #15, outlier Category_028 x Whse_A, natural-drift screening procedure declared in advance).
+- Next = H2 (data hash and fit-time/optimizer-step logging), then M8a global LightGBM at h = 1; then the no-new-runs analysis of logged forecasts; then M5.
 
 ## Failing or skipped tests
-- (none) - 224 collected test items (216 test functions) across 13 test files, ruff and pyright clean:
-  - tests/test_baselines_neural.py: 37 (39 items)
+- (none) - 228 collected test items (220 test functions) across 13 test files, ruff and pyright clean:
+  - tests/test_baselines_neural.py: 38 (40 items)
+  - tests/test_config.py: 18
   - tests/test_batching.py: 24
   - tests/test_series.py: 22
   - tests/test_run_baseline.py: 14 (20 items)
@@ -67,7 +75,6 @@ M4 - Freeze architecture (Status: COMPLETE; D-004 confirmed 2026-11-16; shared s
   - tests/test_loader.py: 17
   - tests/test_selection.py: 18
   - tests/test_metrics.py: 16
-  - tests/test_config.py: 15
   - tests/test_harness.py: 15
   - tests/test_mlflow_logger.py: 9
   - tests/test_summarize_runs.py: 9
@@ -118,9 +125,9 @@ M4 - Freeze architecture (Status: COMPLETE; D-004 confirmed 2026-11-16; shared s
 - selected_model_sha256 51af18530040f6bd4d76c04473237615802d9889526c0f453bfd6e02ab8ee535 (also in docs/results/baseline_benchmark.md) is the hash of the Windows working copy (CRLF line endings). The same file as stored in git (LF) hashes to 87205b70b861fdd65b6c76ff215feb9398f06fa81ebc62b10717ff87004fcba5. No .gitattributes exists. Do not add one or renormalise line endings without a decision, because the logged evaluation hash is tied to the Windows working copy bytes.
 
 ## Next 3 actions
-1. M8a global LightGBM (plan slice first).
-2. No-new-runs analysis of logged forecasts with all tiers and paired block-bootstrap CIs.
-3. M5 prerequisites (holiday calendar, outlier handling, natural-drift screening procedure).
+1. H2: data hash and fit-time/optimizer-step logging (hardening slice).
+2. M8a global LightGBM (plan slice first).
+3. No-new-runs analysis of logged forecasts (all tiers, paired block-bootstrap CIs), then M5 prerequisites (holiday calendar, outlier handling, natural-drift screening procedure).
 
 ## Team roles (spec Sec 10)
 | Person | Role | Owns milestones |

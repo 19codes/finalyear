@@ -238,14 +238,12 @@ def test_evaluate_logs_selected_model_architecture(tmp_path: Path) -> None:
     df.to_parquet(proc_dir / "series.parquet", index=False)
     meta_df.to_parquet(proc_dir / "series_meta.parquet", index=False)
 
+    tracking_uri = f"sqlite:///{tmp_path / 'eval_mlflow.db'}"
     proj_cfg_path = tmp_path / "project.yaml"
     cfg_dict = project_cfg.model_dump(mode="json")
     cfg_dict["paths"]["processed_dir"] = str(proc_dir)
-    cfg_dict["paths"]["data_dir"] = str(tmp_path)
-    cfg_dict["paths"]["artifacts_dir"] = str(tmp_path / "artifacts")
+    cfg_dict["paths"]["mlflow_uri"] = tracking_uri
     proj_cfg_path.write_text(yaml.safe_dump(cfg_dict), encoding="utf-8")
-
-    tracking_uri = f"sqlite:///{tmp_path / 'eval_mlflow.db'}"
 
     def clean_provider(p: Path) -> RepoState:
         return RepoState(
@@ -305,8 +303,6 @@ def test_cli_selection_mode_wiring_and_guards(tmp_path: Path) -> None:
     proj_cfg_path = tmp_path / "project.yaml"
     cfg_dict = project_cfg.model_dump(mode="json")
     cfg_dict["paths"]["processed_dir"] = str(proc_dir)
-    cfg_dict["paths"]["data_dir"] = str(tmp_path)
-    cfg_dict["paths"]["artifacts_dir"] = str(tmp_path / "artifacts")
     cfg_dict["paths"]["mlflow_uri"] = f"sqlite:///{tmp_path / 'default_mlflow.db'}"
     proj_cfg_path.write_text(yaml.safe_dump(cfg_dict), encoding="utf-8")
 
@@ -467,17 +463,15 @@ def test_cli_evaluate_net_param_count_matches_selected_model(tmp_path: Path) -> 
     df.to_parquet(proc_dir / "series.parquet", index=False)
     meta_df.to_parquet(proc_dir / "series_meta.parquet", index=False)
 
+    tracking_uri = f"sqlite:///{tmp_path / 'param_cnt_mlflow.db'}"
     proj_cfg_path = tmp_path / "project.yaml"
     cfg_dict = project_cfg.model_dump(mode="json")
     cfg_dict["paths"]["processed_dir"] = str(proc_dir)
-    cfg_dict["paths"]["data_dir"] = str(tmp_path)
-    cfg_dict["paths"]["artifacts_dir"] = str(tmp_path / "artifacts")
+    cfg_dict["paths"]["mlflow_uri"] = tracking_uri
     proj_cfg_path.write_text(yaml.safe_dump(cfg_dict), encoding="utf-8")
 
     project_default_param_count = count_model_parameters(project_cfg.model)
     assert expected_param_count != project_default_param_count
-
-    tracking_uri = f"sqlite:///{tmp_path / 'param_cnt_mlflow.db'}"
 
     def clean_prov(p: Path) -> RepoState:
         return RepoState(
@@ -581,14 +575,12 @@ def test_cli_evaluate_tags_and_multiseed(tmp_path: Path) -> None:
     df.to_parquet(proc_dir / "series.parquet", index=False)
     meta_df.to_parquet(proc_dir / "series_meta.parquet", index=False)
 
+    tracking_uri = f"sqlite:///{tmp_path / 'multi_mlflow.db'}"
     proj_cfg_path = tmp_path / "project.yaml"
     cfg_dict = project_cfg.model_dump(mode="json")
     cfg_dict["paths"]["processed_dir"] = str(proc_dir)
-    cfg_dict["paths"]["data_dir"] = str(tmp_path)
-    cfg_dict["paths"]["artifacts_dir"] = str(tmp_path / "artifacts")
+    cfg_dict["paths"]["mlflow_uri"] = tracking_uri
     proj_cfg_path.write_text(yaml.safe_dump(cfg_dict), encoding="utf-8")
-
-    tracking_uri = f"sqlite:///{tmp_path / 'multi_mlflow.db'}"
 
     def clean_prov(p: Path) -> RepoState:
         return RepoState(
@@ -728,14 +720,14 @@ def test_cli_selection_and_evaluate_evidence_trail(tmp_path: Path) -> None:
     df.to_parquet(proc_dir / "series.parquet", index=False)
     meta_df.to_parquet(proc_dir / "series_meta.parquet", index=False)
 
+    tracking_uri = f"sqlite:///{tmp_path / 'trail_mlflow.db'}"
     proj_cfg_path = tmp_path / "project.yaml"
     cfg_dict = project_cfg.model_dump(mode="json")
     cfg_dict["paths"]["processed_dir"] = str(proc_dir)
-    cfg_dict["paths"]["data_dir"] = str(tmp_path)
+    cfg_dict["paths"]["mlflow_uri"] = tracking_uri
     proj_cfg_path.write_text(yaml.safe_dump(cfg_dict), encoding="utf-8")
 
     out_yaml = tmp_path / "selected_trail.yaml"
-    tracking_uri = f"sqlite:///{tmp_path / 'trail_mlflow.db'}"
     art_dir = tmp_path / "artifacts"
     art_dir.mkdir(parents=True, exist_ok=True)
 
