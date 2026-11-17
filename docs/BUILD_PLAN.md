@@ -13,6 +13,8 @@ Tiers: **T0** must ship to pass. **T1** should ship. **T2** only if ahead of sch
 | M2 | Stream simulator (logical time) | T0 | Replays records in order; test proves no record after current logical time is exposed; deterministic |
 | M3 | Metrics + three simple baselines (static, full retrain, naive retrain) on a tiny MLP/GRU | T0 | MAE/RMSE/WAPE/MASE implemented + tested; baselines run end-to-end on the simulator and log to MLflow |
 | M4 | FREEZE architecture (shared backbone + per-series heads) | T0 | `docs/DECISIONS.md` entry; model forward + shared mask/collate + tests incl. padding invariance. **Spec deadline: week 4. Cannot slip.** |
+| H1 | Config guards and one test gap (hardening slice) | T0 | Typed models reject extra keys; project.yaml model block matches selected_model.yaml; per-series input standardization test (done) |
+| H2 | Data hash and fit-time/optimizer-step logging (hardening slice) | T0 | Next: log data hash and fit-time / optimizer-step compute logging, then M8a |
 | M5 | Drift detection v1: seasonal-naive + holiday regressors + ADWIN on residuals | T0 | Tests in `residual-drift-detection` skill pass; natural-drift screening report; detection delay / FP on synthetic injections |
 | M6 | Walking skeleton end-to-end: detect -> naive retrain -> candidate -> gate -> swap | T0 | One command runs the whole loop on the simulator; every stage logged; ugly is fine; includes a drift-triggered, segment-only naive fine-tune comparator (D-020) |
 | M7 | Online EWC + per-sample Fisher + scoped replay (replace naive retrain inside M6) | T0 | Tests in `online-ewc-fisher` skill pass; lambda grid ablation runs |

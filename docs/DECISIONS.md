@@ -184,3 +184,9 @@ Decision:
 4. Whatever the result, it is reported (rule 20 in .agents/rules/03-ml-invariants.md); if it wins, that is a finding.
 Alternatives rejected: leaving LightGBM to M8 (too late, the narrative would be decided without it); a weekly cadence (confounds the model family with the update frequency).
 Status: accepted (2026-11-15, team decision under the supervisor's delegation).
+
+## D-022 Baseline determinism via isolated per-fit generators
+Context: Neural baseline reproducibility previously risked reliance on global RNG state (e.g., torch.manual_seed, random.seed, np.random.seed). Any intervening RNG consumption across threads or scripts could silently compromise reproducibility.
+Decision: Determinism is achieved with isolated per-fit generators (make_fit_generator(seed, fit_index)) and explicit dropout generators passed directly to network and training loops, verified by tests (test_static_baseline_determinism_global_rng_and_seed_sensitivity, test_determinism_full_and_naive_baselines, and the truncation-invariance tests in tests/test_baselines_neural.py and tests/test_harness.py). reproducibility.set_seed is kept for scripts and CLIs that need global seeding, but the baselines do not depend on it.
+Alternatives rejected: relying solely on global torch.manual_seed; re-seeding the global RNG before every fit.
+Status: accepted (2026-11-17, team decision under the supervisor's delegation).

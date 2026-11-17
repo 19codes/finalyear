@@ -5,11 +5,13 @@ from typing import Any, Literal, Self, cast
 
 import pandas as pd
 import yaml
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 class PathsConfig(BaseModel):
     """File system paths and tracking URIs used by the project."""
+
+    model_config = ConfigDict(extra="forbid")
 
     raw_dir: Path = Path("data/raw")
     processed_dir: Path = Path("data/processed")
@@ -18,6 +20,8 @@ class PathsConfig(BaseModel):
 
 class DataConfig(BaseModel):
     """Configuration for data windowing, granularity, and tier thresholds."""
+
+    model_config = ConfigDict(extra="forbid")
 
     granularity: str = "business_day"
     window_start: str = "2012-01-01"
@@ -53,6 +57,8 @@ VALID_COHORTS = {"all", "core", "extended", "sparse"}
 class SimulatorConfig(BaseModel):
     """Configuration for stream simulation window and series cohort."""
 
+    model_config = ConfigDict(extra="forbid")
+
     cohort: str = "all"
     start_date: str | None = None
     end_date: str | None = None
@@ -80,6 +86,8 @@ class SimulatorConfig(BaseModel):
 
 class EvaluationConfig(BaseModel):
     """Configuration for evaluation metrics, minimum-history exclusions, and MASE scaling."""
+
+    model_config = ConfigDict(extra="forbid")
 
     min_history_days: int = 60
     min_eval_days: int = 1
@@ -115,6 +123,8 @@ class EvaluationConfig(BaseModel):
 
 class ModelConfig(BaseModel):
     """D-004 provisional / D-018 shared-backbone neural forecaster architecture and budget."""
+
+    model_config = ConfigDict(extra="forbid")
 
     lag_window: int = 20
     series_embed_dim: int = 8
@@ -153,6 +163,8 @@ class ModelConfig(BaseModel):
 class BaselinesConfig(BaseModel):
     """D-018 schedule and derived recent-target window for M3 neural baselines."""
 
+    model_config = ConfigDict(extra="forbid")
+
     retrain_every_days: int = 20
 
     @property
@@ -171,6 +183,8 @@ class BaselinesConfig(BaseModel):
 
 class SelectionConfigItem(BaseModel):
     """Single architecture/training candidate in the D-004 pre-registered warm-up grid."""
+
+    model_config = ConfigDict(extra="forbid")
 
     hidden_dims: tuple[int, ...]
     dropout: float
@@ -202,6 +216,8 @@ def _default_selection_grid() -> tuple[SelectionConfigItem, ...]:
 
 class SelectionConfig(BaseModel):
     """D-004 / D-018 pre-registered warm-up selection split and grid constraints."""
+
+    model_config = ConfigDict(extra="forbid")
 
     train_end_tick: int = 200
     val_start_tick: int = 201
@@ -239,6 +255,8 @@ class ProjectConfig(BaseModel):
     Paths, data, simulator, evaluation, model, baselines, and selection sections are strictly typed.
     Other sections are preserved as dicts until their respective milestones.
     """
+
+    model_config = ConfigDict(extra="forbid")
 
     seed: int = 42
     paths: PathsConfig = Field(default_factory=PathsConfig)

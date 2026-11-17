@@ -1811,3 +1811,73 @@ def test_scaler_floor_alternating_constant_and_std3() -> None:
     assert scalers[("S_Alt", "W1")].scale == pytest.approx(1.0)
     assert scalers[("S_Const", "W1")].scale == pytest.approx(1.0)
     assert scalers[("S_Std3", "W1")].scale == pytest.approx(3.0)
+
+
+# 38. Per-series input standardisation in training windows:
+# lags are (lags - scaler.mean) / scaler.scale
+def test_training_windows_per_series_standardization(monkeypatch: pytest.MonkeyPatch) -> None:
+    # 4 business days: ticks 0, 1, 2, 3 with demand [10.0, 10.0, 30.0, 30.0]
+    # mean = (10 + 10 + 30 + 30) / 4 = 20.0 (non-zero)
+    # deviations from mean: [-10.0, -10.0, 10.0, 10.0] -> var = 100.0 -> std = 10.0 (scale != 1.0)
+    # lag_window = 3: exactly one training window at tick 3:
+    # lags: [10.0, 10.0, 30.0], target: 30.0
+    # Expected standardised lags: [(10-20)/10, (10-20)/10, (30-20)/10] = [-1.0, -1.0, 1.0]
+    # Expected standardised target: (30 - 20) / 10 = 1.0
+    df, data_cfg, _ = _build_series_df(
+        {("Cat_A", "W1"): [(0, 10), (1, 10), (2, 30), (3, 30)]},
+        num_days=4,
+    )
+    eval_cfg = EvaluationConfig(
+        eval_start_tick=3,
+        min_history_days=2,
+        min_eval_days=1,
+        mase_seasonal_period=1,
+        mase_warmup_days=None,
+    )
+    model_cfg = _small_model_cfg(lag_window=3, epochs=1)
+    forecaster = BaseMLPForecaster(model_cfg, eval_cfg, seed=42)
+    for event in StreamSimulator(df, data_config=data_cfg):
+        forecaster.update(event)
+
+    captured_lags: list[torch.Tensor] = []
+    captured_targets: list[torch.Tensor] = []
+
+    orig_forward = SharedBackboneForecasterNet.forward
+
+    def spy_forward(
+        self: SharedBackboneForecasterNet,
+        lags: torch.Tensor,
+        calendar: torch.Tensor,
+        series_idx: torch.Tensor,
+        **kw: Any,
+    ) -> torch.Tensor:
+        captured_lags.append(lags.detach().clone())
+        return orig_forward(self, lags, calendar, series_idx, **kw)
+
+    orig_l1_forward = torch.nn.L1Loss.forward
+
+    def spy_l1(
+        self: torch.nn.L1Loss,
+        input: torch.Tensor,
+        target: torch.Tensor,
+    ) -> torch.Tensor:
+        captured_targets.append(target.detach().clone())
+        return orig_l1_forward(self, input, target)
+
+    monkeypatch.setattr(SharedBackboneForecasterNet, "forward", spy_forward)
+    monkeypatch.setattr(torch.nn.L1Loss, "forward", spy_l1)
+
+    forecaster.fit_on_history(fit_tick=3, reset_weights=True)
+
+    scaler = forecaster.scalers[("Cat_A", "W1")]
+    assert scaler.mean == pytest.approx(20.0)
+    assert scaler.scale == pytest.approx(10.0)
+
+    assert len(captured_lags) == 1
+    assert len(captured_targets) == 1
+
+    expected_lags = torch.tensor([[-1.0, -1.0, 1.0]], dtype=torch.float32)
+    expected_target = torch.tensor([1.0], dtype=torch.float32)
+
+    assert torch.allclose(captured_lags[0], expected_lags)
+    assert torch.allclose(captured_targets[0], expected_target)

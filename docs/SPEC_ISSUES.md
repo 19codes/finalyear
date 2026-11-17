@@ -28,5 +28,6 @@ Agents: follow the "Resolution" column. Humans: confirm and, if you agree, fix t
 | 22 | Sec 4, Sec 8, BUILD_PLAN M10 | Spec states no numerical seed count (0 matches for `seed`) and `BUILD_PLAN.md` M10 states only "multi-seed" | Resolved by D-018 #8: evaluation seeds 42, 43, 44, 45, 46 (5 seeds; selection seed 42) per team decision; supervisor may revise before evaluation |
 | 23 | Objective 4, Sec 11 | The spec lists Naive Retrain on New Data Only as a baseline; M3 realises it as periodic retraining (D-018), so forgetting cannot show up in the periodic baselines and EWC + replay has no matched comparator | Add a drift-triggered, segment-only naive fine-tune in M6 (D-020 #4) |
 | 24 | Sec 11 | LightGBM (the 4th baseline) is scheduled late (phase 7) and D-002 specified a weekly retrain | Pulled forward to run right after M4 as M8a with the 20-business-day cadence of the MLP baselines (D-021) |
+| 25 | Tests (run_baseline) | tests used dead config keys paths.data_dir and paths.artifacts_dir; surfaced by extra=forbid; fixed in H1 | Deleted dead config keys and routed tests through paths.processed_dir and paths.mlflow_uri |
 
 Add new rows as you find them. Never silently "fix" the spec in code; record the decision here.
