@@ -55,8 +55,9 @@ Violating any of these silently invalidates results. If a change would break one
     fallback event.
 
 ## Evaluation integrity
-20. Baselines are all core: static, full retrain, naive retrain (new data only), LightGBM (retrained
-    weekly), and per-series no-shared-backbone variant. None may be dropped to improve the story.
+20. Baselines are all core: static, full retrain, naive retrain (new data only), LightGBM (global model,
+    retrained every 20 business days, D-021 and D-024), and per-series no-shared-backbone variant. None
+    may be dropped to improve the story.
 21. Natural drift is the PRIMARY evaluation; synthetic drift injection is a secondary ablation.
 22. MASE and WAPE must handle short-history/zero series with an explicit minimum-history exclusion.
 23. Never report a number that was not produced by a logged run. Never cherry-pick seeds.
