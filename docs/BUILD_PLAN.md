@@ -19,7 +19,9 @@ Tiers: **T0** must ship to pass. **T1** should ship. **T2** only if ahead of sch
 | M6 | Walking skeleton end-to-end: detect -> naive retrain -> candidate -> gate -> swap | T0 | One command runs the whole loop on the simulator; every stage logged; ugly is fine; includes a drift-triggered, segment-only naive fine-tune comparator (D-020) |
 | M7 | Online EWC + per-sample Fisher + scoped replay (replace naive retrain inside M6) | T0 | Tests in `online-ewc-fisher` skill pass; lambda grid ablation runs |
 | M8 | LightGBM baseline + per-series (no backbone) variant | T0 | Both run through the same harness and metrics as everything else |
-| M8a | Global LightGBM baseline at h = 1 (pulled forward, runs right after M4) | T0 | Same harness and metrics as everything else; model config committed before any evaluation run; reported either way (D-021) |
+| M8a-1 | Global LightGBM forecaster | T0 | Global LightGBM forecaster in src/driftcl/baselines/gbm.py + tests; neural.py byte-identical |
+| M8a-2 | LightGBM grid config, selection runner, and guards | T0 | Typed LightGBM grid config + selection runner + selected_lightgbm.yaml guard + summarize_runs compatibility |
+| M8a-3 | LightGBM selection and evaluation sweeps | T0 | Warm-up selection sweep, commit configs/selected_lightgbm.yaml, 5-seed evaluation sweep, results documented |
 | M9 | Cooldown + severity override; retrain lock + queue coalescing; validation fallback | T1 | Each has the regression test listed in `05-testing.md` |
 | M10 | Full benchmarking (natural drift primary, synthetic secondary), multi-seed | T0 | All baselines x seeds in MLflow; results tables produced by a script, not by hand; all tiers in every table and paired block-bootstrap CIs (D-019); h = 5 secondary horizon (T1) |
 | M11 | FastAPI model manager + hot-swap (async) | T1 | Test: in-flight request keeps old model; memory footprint measured and logged |

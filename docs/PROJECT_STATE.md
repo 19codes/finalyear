@@ -3,11 +3,11 @@
 Updated by the /session-handoff workflow at the end of every session. Read this first every session.
 
 ## Current milestone
-H2 - Data hash and fit-time/optimizer-step logging (Status: COMPLETE; D-023 recorded; M8a next: global LightGBM baseline).
+M8a-0 - Pre-registration of the global LightGBM baseline (Status: COMPLETE; D-024 recorded; next: M8a-1 forecaster).
 
 ## Completed
 - Milestone M0 completed (repo initialized, environment verified with all checks passed, pre-commit installed, smoke tests passing)
-- Decisions recorded in docs/DECISIONS.md: D-001 through D-023 (D-013 accepted; D-004 confirmed architecture freeze 2026-11-16; D-015 accepted by team agreement; D-018 pre-registered M3 baseline protocol accepted; D-019 supervisor delegation, h = 1 primary, h = 5 secondary, and protocol additions; D-020 decision-map framing, justified criterion, and drift-triggered comparator; D-021 global LightGBM baseline pulled forward as M8a with 20-business-day cadence; D-022 baseline determinism via isolated per-fit generators; D-023 compute and provenance logging contract)
+- Decisions recorded in docs/DECISIONS.md: D-001 through D-024 (D-013 accepted; D-004 confirmed architecture freeze 2026-11-16; D-015 accepted by team agreement; D-018 pre-registered M3 baseline protocol accepted; D-019 supervisor delegation, h = 1 primary, h = 5 secondary, and protocol additions; D-020 decision-map framing, justified criterion, and drift-triggered comparator; D-021 global LightGBM baseline pulled forward as M8a with 20-business-day cadence; D-022 baseline determinism via isolated per-fit generators; D-023 compute and provenance logging contract; D-024 global LightGBM baseline pre-registration)
 - Spec issues recorded in docs/SPEC_ISSUES.md: entries 1 through 25 (#16 amended with team delegation, #20 M3 baseline cadence/window, #21 amended with M4 sample-level boolean mask freeze, #22 multi-seed count resolved by D-018 #8, #23 drift-triggered naive fine-tune comparator in M6, #24 global LightGBM baseline pulled forward as M8a, #25 dead test config keys data_dir and artifacts_dir fixed in H1)
 - Raw dataset profiled and documented in docs/DATA_PROFILE.md (including Section 7 updated with business-day active tier shift explanation)
 - Milestone M1 completed and verified:
@@ -60,16 +60,21 @@ H2 - Data hash and fit-time/optimizer-step logging (Status: COMPLETE; D-023 reco
   - `tests/test_baselines_neural.py`: added `test_training_windows_per_series_standardization` asserting exact standardised lags and target received by net, proven to fail if mean subtraction is removed.
   - `tests/test_run_baseline.py`: removed dead config keys `paths.data_dir` and `paths.artifacts_dir` and routed tests to tmp_path URIs (SPEC_ISSUES #25).
   - `docs/DECISIONS.md`: added D-022 on baseline generator determinism under supervisor delegation.
-- Hardening slice H2 (this change):
+- Hardening slice H2 (commit 2b27abd, merged as 1efb836 in PR #15):
   - `src/driftcl/baselines/neural.py`: added `fit_wall_time_seconds_total`, `optimizer_steps_total`, and `train_samples_total` accumulators across all fits in `BaseMLPForecaster.fit_on_history` without altering random-number generator use or computation.
   - `scripts/run_baseline.py`: added `compute_file_sha256` helper to log lowercase SHA-256 digests (`data_series_sha256`, `data_series_meta_sha256`) of processed parquet files; passed `fit_wall_time_seconds`, `optimizer_steps_total`, and `train_samples_total` via `extra_metrics` in evaluate mode for neural models only (omitted for reference baselines); removed dead `getattr(cfg.paths, "artifacts_dir", None)`.
   - `src/driftcl/baselines/selection.py`: removed dead `getattr(config.paths, "artifacts_dir", None)`.
   - `tests/test_baselines_neural.py`: added tests for partial-batch counter arithmetic (`epochs * ceil(n / batch)` and `epochs * n`), multi-fit accumulation, and fake-clock wall-time accumulation; tested under mutants.
   - `tests/test_run_baseline.py`: added unit tests for `compute_file_sha256` and evaluate CLI logging data hashes and compute metrics (and asserting their absence for persistence).
   - `docs/DECISIONS.md`: added D-023 compute and provenance logging contract.
+- Slice M8a-0 pre-registration completed (2026-11-18):
+  - `docs/DECISIONS.md`: recorded D-024 fixing global LightGBM baseline design, 8-candidate pre-registered selection grid, compute contract, and provenance keys.
+  - `.agents/rules/03-ml-invariants.md`: updated rule 20 to specify global LightGBM retrained every 20 business days (D-021, D-024).
+  - `docs/BUILD_PLAN.md`: expanded M8a into three T0 slices: M8a-1 (forecaster in `gbm.py`), M8a-2 (selection runner and guards), and M8a-3 (selection and evaluation sweeps).
 
 ## In progress / resume point
-- Next = M8a global LightGBM (plan slice first); then the no-new-runs analysis of logged forecasts; then M5.
+- Next = M8a-1 (global LightGBM forecaster in src/driftcl/baselines/gbm.py + tests; neural.py byte-identical); then M8a-2 and M8a-3.
+- After M8a: no-new-runs analysis of logged forecasts (static vs full-retrain over time and by tier, all tiers, paired block-bootstrap CIs; needs the local mlartifacts); then M5 prerequisites (holiday calendar SPEC_ISSUES #15, outlier Category_028 x Whse_A, natural-drift screening procedure declared in advance).
 
 ## Failing or skipped tests
 - (none) - 233 collected test items (225 test functions) across 13 test files, ruff and pyright clean:
@@ -132,9 +137,9 @@ H2 - Data hash and fit-time/optimizer-step logging (Status: COMPLETE; D-023 reco
 - selected_model_sha256 51af18530040f6bd4d76c04473237615802d9889526c0f453bfd6e02ab8ee535 (also in docs/results/baseline_benchmark.md) is the hash of the Windows working copy (CRLF line endings). The same file as stored in git (LF) hashes to 87205b70b861fdd65b6c76ff215feb9398f06fa81ebc62b10717ff87004fcba5. No .gitattributes exists. Do not add one or renormalise line endings without a decision, because the logged evaluation hash is tied to the Windows working copy bytes.
 
 ## Next 3 actions
-1. M8a global LightGBM (plan slice first).
-2. No-new-runs analysis of logged forecasts (all tiers, paired block-bootstrap CIs).
-3. M5 prerequisites (holiday calendar, outlier handling, natural-drift screening procedure).
+1. M8a-1 forecaster (global LightGBM in src/driftcl/baselines/gbm.py + tests; neural.py byte-identical).
+2. M8a-2 selection runner and guards (typed LightGBM grid config, warm-up selection runner, selected_lightgbm.yaml evaluate guard).
+3. M8a-3 selection sweep and evaluation sweep (warm-up selection sweep, commit configs/selected_lightgbm.yaml, 5-seed evaluation sweep, benchmark documentation).
 
 ## Team roles (spec Sec 10)
 | Person | Role | Owns milestones |
