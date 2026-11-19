@@ -3,7 +3,7 @@
 Updated by the /session-handoff workflow at the end of every session. Read this first every session.
 
 ## Current milestone
-M8a-0 - Pre-registration of the global LightGBM baseline (Status: COMPLETE; D-024 recorded; next: M8a-1 forecaster).
+M8a-1 - Global LightGBM forecaster (Status: COMPLETE; next: M8a-2 LightGBM selection runner and guards).
 
 ## Completed
 - Milestone M0 completed (repo initialized, environment verified with all checks passed, pre-commit installed, smoke tests passing)
@@ -71,26 +71,33 @@ M8a-0 - Pre-registration of the global LightGBM baseline (Status: COMPLETE; D-02
   - `docs/DECISIONS.md`: recorded D-024 fixing global LightGBM baseline design, 8-candidate pre-registered selection grid, compute contract, and provenance keys.
   - `.agents/rules/03-ml-invariants.md`: updated rule 20 to specify global LightGBM retrained every 20 business days (D-021, D-024).
   - `docs/BUILD_PLAN.md`: expanded M8a into three T0 slices: M8a-1 (forecaster in `gbm.py`), M8a-2 (selection runner and guards), and M8a-3 (selection and evaluation sweeps).
+- Milestone M8a Slice 1 (M8a-1) completed (2026-11-18):
+  - `src/driftcl/config.py`: typed `LightGBMConfig` with Pydantic validation (`extra="forbid"`, `num_leaves >= 2`, `learning_rate > 0`, `n_estimators >= 1`, `min_child_samples >= 1`).
+  - `src/driftcl/baselines/gbm.py`: `GlobalLightGBMBaselineForecaster(FullRetrainBaselineForecaster)` implementing 28-feature global LightGBM (`objective="regression_l1"`, `n_jobs=1`, `deterministic=True`, `force_row_wise=True`, `bagging_fraction=0.8`, `bagging_freq=1`, `feature_fraction=0.8`, `verbose=-1`, `categorical_feature=[27]`), per-series frozen scalers, cold-start persistence fallback, non-negative clamp, and D-024 compute accounting (`fit_wall_time_seconds_total`, `optimizer_steps_total` from `booster_.current_iteration()`, `train_samples_total = n_samples * rounds_trained`).
+  - `src/driftcl/baselines/__init__.py`: exported `GlobalLightGBMBaselineForecaster` and `LightGBMConfig`.
+  - `src/driftcl/baselines/neural.py`: verified completely untouched (0 lines diff).
+  - `tests/test_baselines_gbm.py`: 14 unit and integration tests covering parameter capture, categorical feature handling, lag standardization, calendar/series-index columns, compute accounting, fallback, un-scaling, non-negative clamp, repeat-run identity, truncation invariance, feature-vector layout, and evaluation harness integration. Mutation-checked during review.
 
 ## In progress / resume point
-- Next = M8a-1 (global LightGBM forecaster in src/driftcl/baselines/gbm.py + tests; neural.py byte-identical); then M8a-2 and M8a-3.
+- Next = M8a-2 (LightGBM grid config, selection runner, and guards; scripts/run_baseline.py); then M8a-3 (selection and evaluation sweeps).
 - After M8a: no-new-runs analysis of logged forecasts (static vs full-retrain over time and by tier, all tiers, paired block-bootstrap CIs; needs the local mlartifacts); then M5 prerequisites (holiday calendar SPEC_ISSUES #15, outlier Category_028 x Whse_A, natural-drift screening procedure declared in advance).
 
 ## Failing or skipped tests
-- (none) - 233 collected test items (225 test functions) across 13 test files, ruff and pyright clean:
+- (none) - 247 collected test items (239 test functions) across 14 test files, ruff and pyright clean:
+  - tests/test_baselines_gbm.py: 14
   - tests/test_baselines_neural.py: 41 (43 items)
-  - tests/test_config.py: 18
   - tests/test_batching.py: 24
-  - tests/test_series.py: 22
-  - tests/test_run_baseline.py: 16 (22 items)
-  - tests/test_simulator.py: 18
-  - tests/test_loader.py: 17
-  - tests/test_selection.py: 18
-  - tests/test_metrics.py: 16
+  - tests/test_config.py: 18
   - tests/test_harness.py: 15
+  - tests/test_loader.py: 17
+  - tests/test_metrics.py: 16
   - tests/test_mlflow_logger.py: 9
-  - tests/test_summarize_runs.py: 9
+  - tests/test_run_baseline.py: 16 (22 items)
+  - tests/test_selection.py: 18
+  - tests/test_series.py: 22
+  - tests/test_simulator.py: 18
   - tests/test_smoke.py: 2
+  - tests/test_summarize_runs.py: 9
 
 ## Experiments
 > [!NOTE]
@@ -137,9 +144,9 @@ M8a-0 - Pre-registration of the global LightGBM baseline (Status: COMPLETE; D-02
 - selected_model_sha256 51af18530040f6bd4d76c04473237615802d9889526c0f453bfd6e02ab8ee535 (also in docs/results/baseline_benchmark.md) is the hash of the Windows working copy (CRLF line endings). The same file as stored in git (LF) hashes to 87205b70b861fdd65b6c76ff215feb9398f06fa81ebc62b10717ff87004fcba5. No .gitattributes exists. Do not add one or renormalise line endings without a decision, because the logged evaluation hash is tied to the Windows working copy bytes.
 
 ## Next 3 actions
-1. M8a-1 forecaster (global LightGBM in src/driftcl/baselines/gbm.py + tests; neural.py byte-identical).
-2. M8a-2 selection runner and guards (typed LightGBM grid config, warm-up selection runner, selected_lightgbm.yaml evaluate guard).
-3. M8a-3 selection sweep and evaluation sweep (warm-up selection sweep, commit configs/selected_lightgbm.yaml, 5-seed evaluation sweep, benchmark documentation).
+1. M8a-2 selection runner and guards (typed LightGBM grid config, warm-up selection runner, selected_lightgbm.yaml evaluate guard).
+2. M8a-3 selection sweep and evaluation sweep (warm-up selection sweep, commit configs/selected_lightgbm.yaml, 5-seed evaluation sweep, benchmark documentation).
+3. No-new-runs analysis of logged forecasts (static vs full-retrain over time and by tier, all tiers, paired block-bootstrap CIs) and M5 prerequisites.
 
 ## Team roles (spec Sec 10)
 | Person | Role | Owns milestones |

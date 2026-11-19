@@ -160,6 +160,29 @@ class ModelConfig(BaseModel):
         return self
 
 
+class LightGBMConfig(BaseModel):
+    """Configuration for global LightGBM baseline forecaster (D-021, D-024)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    num_leaves: int
+    learning_rate: float
+    n_estimators: int
+    min_child_samples: int = 20
+
+    @model_validator(mode="after")
+    def _validate_lgbm_config(self) -> Self:
+        if self.num_leaves < 2:
+            raise ValueError(f"LightGBM num_leaves ({self.num_leaves}) must be >= 2")
+        if self.learning_rate <= 0.0:
+            raise ValueError(f"LightGBM learning_rate ({self.learning_rate}) must be > 0.0")
+        if self.n_estimators < 1:
+            raise ValueError(f"LightGBM n_estimators ({self.n_estimators}) must be >= 1")
+        if self.min_child_samples < 1:
+            raise ValueError(f"LightGBM min_child_samples ({self.min_child_samples}) must be >= 1")
+        return self
+
+
 class BaselinesConfig(BaseModel):
     """D-018 schedule and derived recent-target window for M3 neural baselines."""
 

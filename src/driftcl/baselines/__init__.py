@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from driftcl.baselines.gbm import GlobalLightGBMBaselineForecaster
 from driftcl.baselines.neural import (
     BaseMLPForecaster,
     FullRetrainBaselineForecaster,
@@ -20,10 +21,13 @@ from driftcl.baselines.selection import (
     run_selection,
     select_best_candidate,
 )
+from driftcl.config import LightGBMConfig
 
 __all__ = [
     "BaseMLPForecaster",
     "FullRetrainBaselineForecaster",
+    "GlobalLightGBMBaselineForecaster",
+    "LightGBMConfig",
     "NaiveRetrainBaselineForecaster",
     "PersistenceForecaster",
     "SeasonalNaiveForecaster",
