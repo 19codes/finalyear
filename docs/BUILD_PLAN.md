@@ -19,7 +19,7 @@ Tiers: **T0** must ship to pass. **T1** should ship. **T2** only if ahead of sch
 | M6 | Walking skeleton end-to-end: detect -> naive retrain -> candidate -> gate -> swap | T0 | One command runs the whole loop on the simulator; every stage logged; ugly is fine; includes a drift-triggered, segment-only naive fine-tune comparator (D-020) |
 | M7 | Online EWC + per-sample Fisher + scoped replay (replace naive retrain inside M6) | T0 | Tests in `online-ewc-fisher` skill pass; lambda grid ablation runs |
 | M8 | LightGBM baseline + per-series (no backbone) variant | T0 | Both run through the same harness and metrics as everything else |
-| M8a-1 | Global LightGBM forecaster | T0 | Global LightGBM forecaster in src/driftcl/baselines/gbm.py + tests; neural.py byte-identical |
+| M8a-1 | Global LightGBM forecaster | T0 | Global LightGBM forecaster in src/driftcl/baselines/gbm.py + tests; neural.py byte-identical (done) |
 | M8a-2 | LightGBM grid config, selection runner, and guards | T0 | Typed LightGBM grid config + selection runner + selected_lightgbm.yaml guard + summarize_runs compatibility |
 | M8a-3 | LightGBM selection and evaluation sweeps | T0 | Warm-up selection sweep, commit configs/selected_lightgbm.yaml, 5-seed evaluation sweep, results documented |
 | M9 | Cooldown + severity override; retrain lock + queue coalescing; validation fallback | T1 | Each has the regression test listed in `05-testing.md` |
