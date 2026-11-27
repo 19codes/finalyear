@@ -183,6 +183,14 @@ class LightGBMConfig(BaseModel):
         return self
 
 
+DEFAULT_LIGHTGBM_GRID: tuple[LightGBMConfig, ...] = tuple(
+    LightGBMConfig(num_leaves=nl, learning_rate=lr, n_estimators=ne, min_child_samples=20)
+    for nl in (15, 31)
+    for lr in (0.03, 0.1)
+    for ne in (200, 400)
+)
+
+
 class BaselinesConfig(BaseModel):
     """D-018 schedule and derived recent-target window for M3 neural baselines."""
 
@@ -289,6 +297,14 @@ class ProjectConfig(BaseModel):
     model: ModelConfig = Field(default_factory=ModelConfig)
     baselines: BaselinesConfig = Field(default_factory=BaselinesConfig)
     selection: SelectionConfig = Field(default_factory=SelectionConfig)
+    lightgbm_grid: tuple[LightGBMConfig, ...] = Field(default=DEFAULT_LIGHTGBM_GRID)
+
+    @field_validator("lightgbm_grid")
+    @classmethod
+    def validate_lightgbm_grid(cls, v: tuple[LightGBMConfig, ...]) -> tuple[LightGBMConfig, ...]:
+        if not (1 <= len(v) <= 8):
+            raise ValueError(f"lightgbm_grid must have between 1 and 8 entries, got {len(v)}")
+        return v
 
     @model_validator(mode="after")
     def validate_simulator_against_data(self) -> Self:

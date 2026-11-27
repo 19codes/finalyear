@@ -50,6 +50,16 @@ selection:                    # D-004 / D-018: pre-registered warm-up selection 
     - {hidden_dims: [64, 32], dropout: 0.0, learning_rate: 0.003}
     - {hidden_dims: [64, 32], dropout: 0.1, learning_rate: 0.001}
     - {hidden_dims: [64, 32], dropout: 0.1, learning_rate: 0.003}
+# D-024 pre-registered grid
+lightgbm_grid:
+  - {num_leaves: 15, learning_rate: 0.03, n_estimators: 200, min_child_samples: 20}
+  - {num_leaves: 15, learning_rate: 0.03, n_estimators: 400, min_child_samples: 20}
+  - {num_leaves: 15, learning_rate: 0.1, n_estimators: 200, min_child_samples: 20}
+  - {num_leaves: 15, learning_rate: 0.1, n_estimators: 400, min_child_samples: 20}
+  - {num_leaves: 31, learning_rate: 0.03, n_estimators: 200, min_child_samples: 20}
+  - {num_leaves: 31, learning_rate: 0.03, n_estimators: 400, min_child_samples: 20}
+  - {num_leaves: 31, learning_rate: 0.1, n_estimators: 200, min_child_samples: 20}
+  - {num_leaves: 31, learning_rate: 0.1, n_estimators: 400, min_child_samples: 20}
 reference_model:
   refresh_every_days: 90      # quarterly; frozen between refreshes
   holiday_window_days: 3      # lead/lag around each holiday

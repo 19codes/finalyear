@@ -944,3 +944,444 @@ def test_cli_evaluate_logs_data_hashes_and_compute_metrics(tmp_path: Path) -> No
     assert "fit_wall_time_seconds" not in persist_run.data.metrics
     assert "optimizer_steps_total" not in persist_run.data.metrics
     assert "train_samples_total" not in persist_run.data.metrics
+
+
+# =========================================================================
+# LightGBM CLI and guard integration tests (M8a-2, D-024)
+# =========================================================================
+
+
+def test_evaluate_guard_lightgbm_missing_uncommitted_or_dirty(tmp_path: Path) -> None:
+    # 1. Missing selected_lightgbm file refuses, naming the file
+    valid_selected_model = tmp_path / "selected_model.yaml"
+    valid_selected_model.write_text(yaml.safe_dump({"model": {"lag_window": 3}}), encoding="utf-8")
+    missing_lgbm = tmp_path / "missing_lgbm.yaml"
+
+    proj_cfg_path = tmp_path / "project.yaml"
+    _, _, project_cfg = _build_test_stream_data(num_days=270)
+    proj_cfg_path.write_text(yaml.safe_dump(project_cfg.model_dump(mode="json")), encoding="utf-8")
+
+    def mock_provider(p: Path) -> RepoState:
+        if p == missing_lgbm:
+            return RepoState(
+                is_clean=True,
+                is_committed=False,
+                git_sha="sha123",
+                file_exists=False,
+                file_sha256=None,
+            )
+        return RepoState(
+            is_clean=True,
+            is_committed=True,
+            git_sha="sha123",
+            file_exists=True,
+            file_sha256="abc",
+        )
+
+    with pytest.raises(RuntimeError, match="missing_lgbm.yaml"):
+        main(
+            [
+                "--mode",
+                "evaluate",
+                "--model",
+                "lightgbm",
+                "--selected-model",
+                str(valid_selected_model),
+                "--selected-lightgbm",
+                str(missing_lgbm),
+                "--config",
+                str(proj_cfg_path),
+            ],
+            repo_state_provider=mock_provider,
+        )
+
+    # 2. Uncommitted selected_lightgbm file refuses, naming the file
+    existing_lgbm = tmp_path / "selected_lgbm.yaml"
+    existing_lgbm.write_text(
+        "lightgbm:\n"
+        "  num_leaves: 15\n"
+        "  learning_rate: 0.1\n"
+        "  n_estimators: 200\n"
+        "  min_child_samples: 20\n",
+        encoding="utf-8",
+    )
+
+    def mock_uncommitted(p: Path) -> RepoState:
+        if p == existing_lgbm:
+            return RepoState(
+                is_clean=True,
+                is_committed=False,
+                git_sha="sha123",
+                file_exists=True,
+                file_sha256="abc",
+            )
+        return RepoState(
+            is_clean=True,
+            is_committed=True,
+            git_sha="sha123",
+            file_exists=True,
+            file_sha256="abc",
+        )
+
+    with pytest.raises(RuntimeError, match="selected_lgbm.yaml"):
+        main(
+            [
+                "--mode",
+                "evaluate",
+                "--model",
+                "lightgbm",
+                "--selected-model",
+                str(valid_selected_model),
+                "--selected-lightgbm",
+                str(existing_lgbm),
+                "--config",
+                str(proj_cfg_path),
+            ],
+            repo_state_provider=mock_uncommitted,
+        )
+
+    # 3. Dirty tree refuses, mentioning dirty
+    def mock_dirty(p: Path) -> RepoState:
+        if p == existing_lgbm:
+            return RepoState(
+                is_clean=False,
+                is_committed=True,
+                git_sha="sha123",
+                file_exists=True,
+                file_sha256="abc",
+            )
+        return RepoState(
+            is_clean=True,
+            is_committed=True,
+            git_sha="sha123",
+            file_exists=True,
+            file_sha256="abc",
+        )
+
+    with pytest.raises(RuntimeError, match="dirty"):
+        main(
+            [
+                "--mode",
+                "evaluate",
+                "--model",
+                "lightgbm",
+                "--selected-model",
+                str(valid_selected_model),
+                "--selected-lightgbm",
+                str(existing_lgbm),
+                "--config",
+                str(proj_cfg_path),
+            ],
+            repo_state_provider=mock_dirty,
+        )
+
+
+def test_evaluate_guard_lightgbm_refuses_before_touching_data(tmp_path: Path) -> None:
+    valid_selected_model = tmp_path / "selected_model.yaml"
+    valid_selected_model.write_text(yaml.safe_dump({"model": {"lag_window": 3}}), encoding="utf-8")
+    missing_lgbm = tmp_path / "missing_lgbm.yaml"
+
+    proj_cfg_path = tmp_path / "project.yaml"
+    _, _, project_cfg = _build_test_stream_data(num_days=270)
+    cfg_dict = project_cfg.model_dump(mode="json")
+    cfg_dict["paths"]["processed_dir"] = str(tmp_path / "nonexistent_processed_dir")
+    proj_cfg_path.write_text(yaml.safe_dump(cfg_dict), encoding="utf-8")
+
+    def mock_provider(p: Path) -> RepoState:
+        if p == missing_lgbm:
+            return RepoState(
+                is_clean=True,
+                is_committed=False,
+                git_sha="sha123",
+                file_exists=False,
+                file_sha256=None,
+            )
+        return RepoState(
+            is_clean=True,
+            is_committed=True,
+            git_sha="sha123",
+            file_exists=True,
+            file_sha256="abc",
+        )
+
+    # Must raise RuntimeError from guard, NOT FileNotFoundError from parquet checking
+    with pytest.raises(RuntimeError, match="missing_lgbm.yaml"):
+        main(
+            [
+                "--mode",
+                "evaluate",
+                "--model",
+                "lightgbm",
+                "--selected-model",
+                str(valid_selected_model),
+                "--selected-lightgbm",
+                str(missing_lgbm),
+                "--config",
+                str(proj_cfg_path),
+            ],
+            repo_state_provider=mock_provider,
+        )
+
+
+def test_evaluate_static_runs_when_selected_lightgbm_missing(tmp_path: Path) -> None:
+    df, meta_df, project_cfg = _build_test_stream_data(num_days=270)
+    proc_dir = tmp_path / "processed"
+    proc_dir.mkdir(parents=True, exist_ok=True)
+    df.to_parquet(proc_dir / "series.parquet", index=False)
+    meta_df.to_parquet(proc_dir / "series_meta.parquet", index=False)
+
+    valid_selected_model = tmp_path / "selected_model.yaml"
+    valid_selected_model.write_text(
+        yaml.safe_dump(
+            {
+                "model": {
+                    "hidden_dims": [16, 8],
+                    "learning_rate": 0.003,
+                    "dropout": 0.1,
+                    "lag_window": 3,
+                    "series_embed_dim": 4,
+                    "max_series_capacity": 16,
+                    "epochs": 1,
+                    "batch_size": 32,
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    missing_lgbm = tmp_path / "completely_missing_lgbm.yaml"
+
+    tracking_uri = f"sqlite:///{tmp_path / 'mlflow.db'}"
+    proj_cfg_path = tmp_path / "project.yaml"
+    cfg_dict = project_cfg.model_dump(mode="json")
+    cfg_dict["paths"]["processed_dir"] = str(proc_dir)
+    cfg_dict["paths"]["mlflow_uri"] = tracking_uri
+    proj_cfg_path.write_text(yaml.safe_dump(cfg_dict), encoding="utf-8")
+
+    def mock_provider(p: Path) -> RepoState:
+        return RepoState(
+            is_clean=True,
+            is_committed=True,
+            git_sha="sha123",
+            file_exists=True,
+            file_sha256="abc",
+        )
+
+    ret = main(
+        [
+            "--mode",
+            "evaluate",
+            "--model",
+            "static",
+            "--seed",
+            "42",
+            "--selected-model",
+            str(valid_selected_model),
+            "--selected-lightgbm",
+            str(missing_lgbm),
+            "--config",
+            str(proj_cfg_path),
+            "--tracking-uri",
+            tracking_uri,
+            "--artifact-dir",
+            str(tmp_path / "artifacts"),
+        ],
+        repo_state_provider=mock_provider,
+    )
+    assert ret == 0
+
+
+def test_cli_evaluate_lightgbm_provenance_and_compute_metrics(tmp_path: Path) -> None:
+    import lightgbm as lgb
+    from mlflow import MlflowClient
+
+    df, meta_df, project_cfg = _build_test_stream_data(num_days=270)
+    proc_dir = tmp_path / "processed"
+    proc_dir.mkdir(parents=True, exist_ok=True)
+    df.to_parquet(proc_dir / "series.parquet", index=False)
+    meta_df.to_parquet(proc_dir / "series_meta.parquet", index=False)
+
+    expected_series_sha = (
+        hashlib.sha256((proc_dir / "series.parquet").read_bytes()).hexdigest().lower()
+    )
+    expected_meta_sha = (
+        hashlib.sha256((proc_dir / "series_meta.parquet").read_bytes()).hexdigest().lower()
+    )
+
+    selected_yaml = tmp_path / "selected_model.yaml"
+    selected_yaml.write_text(
+        yaml.safe_dump(
+            {
+                "model": {
+                    "hidden_dims": [16, 8],
+                    "learning_rate": 0.003,
+                    "dropout": 0.1,
+                    "lag_window": 3,
+                    "series_embed_dim": 4,
+                    "max_series_capacity": 16,
+                    "epochs": 1,
+                    "batch_size": 32,
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    expected_mlp_sha = hashlib.sha256(selected_yaml.read_bytes()).hexdigest().lower()
+
+    selected_lgbm_yaml = tmp_path / "selected_lightgbm.yaml"
+    selected_lgbm_yaml.write_text(
+        yaml.safe_dump(
+            {
+                "lightgbm": {
+                    "num_leaves": 4,
+                    "learning_rate": 0.1,
+                    "n_estimators": 2,
+                    "min_child_samples": 1,
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    expected_lgbm_sha = hashlib.sha256(selected_lgbm_yaml.read_bytes()).hexdigest().lower()
+
+    tracking_uri = f"sqlite:///{tmp_path / 'lgbm_eval_mlflow.db'}"
+    proj_cfg_path = tmp_path / "project.yaml"
+    cfg_dict = project_cfg.model_dump(mode="json")
+    cfg_dict["paths"]["processed_dir"] = str(proc_dir)
+    cfg_dict["paths"]["mlflow_uri"] = tracking_uri
+    proj_cfg_path.write_text(yaml.safe_dump(cfg_dict), encoding="utf-8")
+
+    def mock_provider(p: Path) -> RepoState:
+        return RepoState(
+            is_clean=True,
+            is_committed=True,
+            git_sha="sha_lgbm_eval",
+            file_exists=True,
+            file_sha256="fake_sha",
+        )
+
+    ret = main(
+        [
+            "--mode",
+            "evaluate",
+            "--model",
+            "lightgbm",
+            "--seed",
+            "42",
+            "--selected-model",
+            str(selected_yaml),
+            "--selected-lightgbm",
+            str(selected_lgbm_yaml),
+            "--config",
+            str(proj_cfg_path),
+            "--tracking-uri",
+            tracking_uri,
+            "--artifact-dir",
+            str(tmp_path / "artifacts"),
+        ],
+        repo_state_provider=mock_provider,
+    )
+    assert ret == 0
+
+    client = MlflowClient(tracking_uri=tracking_uri)
+    exp = client.get_experiment_by_name("driftcl-evaluation")
+    assert exp is not None
+    runs = client.search_runs(experiment_ids=[exp.experiment_id])
+    assert len(runs) == 1
+    run = runs[0]
+
+    assert run.data.tags.get("model") == "lightgbm"
+    assert run.data.params.get("selected_model_sha256") == expected_mlp_sha
+    assert run.data.params.get("selected_lightgbm_sha256") == expected_lgbm_sha
+    assert run.data.params.get("lightgbm_version") == str(lgb.__version__)
+    assert run.data.params.get("data_series_sha256") == expected_series_sha
+    assert run.data.params.get("data_series_meta_sha256") == expected_meta_sha
+    assert run.data.params.get("lgbm_num_leaves") == "4"
+    assert run.data.params.get("lgbm_learning_rate") == "0.1"
+    assert run.data.params.get("lgbm_n_estimators") == "2"
+    assert run.data.params.get("lgbm_min_child_samples") == "1"
+
+    assert "fit_wall_time_seconds" in run.data.metrics
+    assert run.data.metrics["fit_wall_time_seconds"] > 0
+    assert "optimizer_steps_total" in run.data.metrics
+    assert run.data.metrics["optimizer_steps_total"] > 0
+    assert "train_samples_total" in run.data.metrics
+    assert run.data.metrics["train_samples_total"] > 0
+
+
+def test_cli_selection_mode_lightgbm_and_default(tmp_path: Path) -> None:
+    df, meta_df, project_cfg = _build_test_stream_data(num_days=270)
+    proc_dir = tmp_path / "processed"
+    proc_dir.mkdir(parents=True, exist_ok=True)
+    df.to_parquet(proc_dir / "series.parquet", index=False)
+    meta_df.to_parquet(proc_dir / "series_meta.parquet", index=False)
+
+    tracking_uri = f"sqlite:///{tmp_path / 'sel_mlflow.db'}"
+    proj_cfg_path = tmp_path / "project.yaml"
+    cfg_dict = project_cfg.model_dump(mode="json")
+    cfg_dict["paths"]["processed_dir"] = str(proc_dir)
+    cfg_dict["paths"]["mlflow_uri"] = tracking_uri
+    # Use a tiny grid for fast testing
+    cfg_dict["model"]["epochs"] = 1
+    cfg_dict["lightgbm_grid"] = [
+        {"num_leaves": 4, "learning_rate": 0.1, "n_estimators": 2, "min_child_samples": 1}
+    ]
+    cfg_dict["selection"]["grid"] = [{"hidden_dims": [8, 4], "learning_rate": 0.01, "dropout": 0.0}]
+    proj_cfg_path.write_text(yaml.safe_dump(cfg_dict), encoding="utf-8")
+
+    def mock_provider(p: Path) -> RepoState:
+        return RepoState(
+            is_clean=True,
+            is_committed=True,
+            git_sha="sha_sel",
+            file_exists=True,
+            file_sha256="fake_sha",
+        )
+
+    # 1. Selection with --model lightgbm
+    out_lgbm = tmp_path / "selected_lightgbm.yaml"
+    ret_lgbm = main(
+        [
+            "--mode",
+            "selection",
+            "--model",
+            "lightgbm",
+            "--out",
+            str(out_lgbm),
+            "--config",
+            str(proj_cfg_path),
+            "--tracking-uri",
+            tracking_uri,
+            "--artifact-dir",
+            str(tmp_path / "artifacts"),
+        ],
+        repo_state_provider=mock_provider,
+    )
+    assert ret_lgbm == 0
+    assert out_lgbm.is_file()
+    data_lgbm = yaml.safe_load(out_lgbm.read_text(encoding="utf-8"))
+    assert "lightgbm" in data_lgbm
+    assert data_lgbm["lightgbm"]["num_leaves"] == 4
+    assert data_lgbm["lightgbm"]["n_estimators"] == 2
+
+    # 2. Selection with default model (full-retrain)
+    out_mlp = tmp_path / "selected_model.yaml"
+    ret_mlp = main(
+        [
+            "--mode",
+            "selection",
+            "--out",
+            str(out_mlp),
+            "--config",
+            str(proj_cfg_path),
+            "--tracking-uri",
+            tracking_uri,
+            "--artifact-dir",
+            str(tmp_path / "artifacts"),
+        ],
+        repo_state_provider=mock_provider,
+    )
+    assert ret_mlp == 0
+    assert out_mlp.is_file()
+    data_mlp = yaml.safe_load(out_mlp.read_text(encoding="utf-8"))
+    assert "model" in data_mlp
+    assert "hidden_dims" in data_mlp["model"]

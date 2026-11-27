@@ -78,6 +78,20 @@ def summarize_evaluation_runs(
             raise ValueError(msg)
         return msg
 
+    # Validate selected_lightgbm_sha256 across LightGBM models (error if differing)
+    all_lgbm_shas: set[str] = {
+        val for r in runs if (val := r.data.params.get("selected_lightgbm_sha256")) is not None
+    }
+    if len(all_lgbm_shas) > 1:
+        msg = (
+            f"WARNING: Inconsistent selected_lightgbm_sha256 detected across models: "
+            f"{sorted(all_lgbm_shas)}"
+        )
+        print(msg, file=sys.stderr)
+        if raise_on_error:
+            raise ValueError(msg)
+        return msg
+
     # Check git_sha across all models: differing is a printed NOTE (not error) (G6)
     all_git_shas: set[str] = {val for r in runs if (val := r.data.tags.get("git_sha")) is not None}
     if len(all_git_shas) > 1:
@@ -113,7 +127,14 @@ def summarize_evaluation_runs(
             return msg
 
     # Order models logically: reference first, then static, full-retrain, naive-retrain
-    canonical_order = ["persistence", "seasonal-naive", "static", "full-retrain", "naive-retrain"]
+    canonical_order = [
+        "persistence",
+        "seasonal-naive",
+        "static",
+        "full-retrain",
+        "naive-retrain",
+        "lightgbm",
+    ]
     sorted_models = sorted(
         by_model.keys(),
         key=lambda m: (canonical_order.index(m) if m in canonical_order else 99, m),

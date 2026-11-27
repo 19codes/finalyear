@@ -3,7 +3,7 @@
 Updated by the /session-handoff workflow at the end of every session. Read this first every session.
 
 ## Current milestone
-M8a-1 - Global LightGBM forecaster (Status: COMPLETE; next: M8a-2 LightGBM selection runner and guards).
+M8a-2 - LightGBM grid config, selection runner, and guards (Status: COMPLETE; next: M8a-3 selection and evaluation sweeps).
 
 ## Completed
 - Milestone M0 completed (repo initialized, environment verified with all checks passed, pre-commit installed, smoke tests passing)
@@ -77,22 +77,32 @@ M8a-1 - Global LightGBM forecaster (Status: COMPLETE; next: M8a-2 LightGBM selec
   - `src/driftcl/baselines/__init__.py`: exported `GlobalLightGBMBaselineForecaster` and `LightGBMConfig`.
   - `src/driftcl/baselines/neural.py`: verified completely untouched (0 lines diff).
   - `tests/test_baselines_gbm.py`: 14 unit and integration tests covering parameter capture, categorical feature handling, lag standardization, calendar/series-index columns, compute accounting, fallback, un-scaling, non-negative clamp, repeat-run identity, truncation invariance, feature-vector layout, and evaluation harness integration. Mutation-checked during review.
+- Milestone M8a Slice 2 (M8a-2) completed (2026-11-19):
+  - `src/driftcl/config.py`: added `DEFAULT_LIGHTGBM_GRID` (8 candidates matching D-024 order) and `lightgbm_grid: tuple[LightGBMConfig, ...]` on `ProjectConfig` with validation `1 <= len <= 8`.
+  - `configs/project.yaml`: added `lightgbm_grid:` list of 8 candidates matching D-024.
+  - `src/driftcl/baselines/gbm_selection.py`: implemented `lightgbm_candidate_key`, `select_best_lightgbm_candidate` (with D-024 tie-breaking: complexity -> leaves -> MASE), `load_selected_lightgbm_config`, and `run_lightgbm_selection` (single-fit guarantee on warmup data <= train_end_tick, MLflow candidate logging to `driftcl-selection` with eligible and selected tags).
+  - `src/driftcl/baselines/__init__.py`: exported LightGBM selection symbols.
+  - `scripts/run_baseline.py`: added `--model lightgbm` and `--selected-lightgbm`; pre-flight evaluate guard verifies `selected_lightgbm.yaml` before touching data; evaluate logs `selected_lightgbm_sha256`, `lightgbm_version`, data hashes, hyperparameters, and compute metrics; selection mode supports `--model lightgbm`.
+  - `scripts/summarize_runs.py`: added `lightgbm` to canonical model ordering and enforced `selected_lightgbm_sha256` consistency across runs.
+  - `tests/test_lightgbm_selection.py`, `tests/test_config.py`, `tests/test_run_baseline.py`: unit and integration tests covering selection rules, single fit, leakage guard, CLI evaluate/selection guards, MLflow logging, provenance, and compute metrics.
+  - `src/driftcl/baselines/neural.py`, `src/driftcl/baselines/gbm.py`, `src/driftcl/baselines/selection.py`, `src/driftcl/evaluation/mlflow_logger.py`: verified byte-identical (0 lines diff).
 
 ## In progress / resume point
-- Next = M8a-2 (LightGBM grid config, selection runner, and guards; scripts/run_baseline.py); then M8a-3 (selection and evaluation sweeps).
+- Next = M8a-3 (selection and evaluation sweeps; user runs selection on warm-up data, commits configs/selected_lightgbm.yaml, and runs the 5-seed evaluation sweep).
 - After M8a: no-new-runs analysis of logged forecasts (static vs full-retrain over time and by tier, all tiers, paired block-bootstrap CIs; needs the local mlartifacts); then M5 prerequisites (holiday calendar SPEC_ISSUES #15, outlier Category_028 x Whse_A, natural-drift screening procedure declared in advance).
 
 ## Failing or skipped tests
-- (none) - 247 collected test items (239 test functions) across 14 test files, ruff and pyright clean:
+- (none) - 260 collected test items (252 test functions) across 15 test files, ruff and pyright clean:
   - tests/test_baselines_gbm.py: 14
   - tests/test_baselines_neural.py: 41 (43 items)
   - tests/test_batching.py: 24
-  - tests/test_config.py: 18
+  - tests/test_config.py: 19
   - tests/test_harness.py: 15
+  - tests/test_lightgbm_selection.py: 7
   - tests/test_loader.py: 17
   - tests/test_metrics.py: 16
   - tests/test_mlflow_logger.py: 9
-  - tests/test_run_baseline.py: 16 (22 items)
+  - tests/test_run_baseline.py: 21 (27 items)
   - tests/test_selection.py: 18
   - tests/test_series.py: 22
   - tests/test_simulator.py: 18
