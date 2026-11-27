@@ -9,9 +9,11 @@ from pydantic import ValidationError
 
 from driftcl.baselines.selection import load_selected_model_config
 from driftcl.config import (
+    DEFAULT_LIGHTGBM_GRID,
     BaselinesConfig,
     DataConfig,
     EvaluationConfig,
+    LightGBMConfig,
     ModelConfig,
     PathsConfig,
     ProjectConfig,
@@ -346,4 +348,48 @@ def test_project_model_config_matches_selected_model() -> None:
         assert val == selected_model[key], (
             f"Model key '{key}' mismatch: project.yaml has {val!r}, "
             f"selected_model.yaml has {selected_model[key]!r}"
+        )
+
+
+def test_lightgbm_grid_config() -> None:
+    expected_grid = (
+        LightGBMConfig(num_leaves=15, learning_rate=0.03, n_estimators=200, min_child_samples=20),
+        LightGBMConfig(num_leaves=15, learning_rate=0.03, n_estimators=400, min_child_samples=20),
+        LightGBMConfig(num_leaves=15, learning_rate=0.1, n_estimators=200, min_child_samples=20),
+        LightGBMConfig(num_leaves=15, learning_rate=0.1, n_estimators=400, min_child_samples=20),
+        LightGBMConfig(num_leaves=31, learning_rate=0.03, n_estimators=200, min_child_samples=20),
+        LightGBMConfig(num_leaves=31, learning_rate=0.03, n_estimators=400, min_child_samples=20),
+        LightGBMConfig(num_leaves=31, learning_rate=0.1, n_estimators=200, min_child_samples=20),
+        LightGBMConfig(num_leaves=31, learning_rate=0.1, n_estimators=400, min_child_samples=20),
+    )
+    assert expected_grid == DEFAULT_LIGHTGBM_GRID
+    assert len(DEFAULT_LIGHTGBM_GRID) == 8
+
+    # Default ProjectConfig uses DEFAULT_LIGHTGBM_GRID
+    cfg = ProjectConfig()
+    assert cfg.lightgbm_grid == DEFAULT_LIGHTGBM_GRID
+
+    # Real configs/project.yaml matches the default
+    project_cfg = load_config()
+    assert project_cfg.lightgbm_grid == DEFAULT_LIGHTGBM_GRID
+
+    # Empty grid is rejected
+    with pytest.raises(ValidationError, match="lightgbm_grid must have between 1 and 8 entries"):
+        ProjectConfig(lightgbm_grid=())
+
+    # Grid > 8 is rejected
+    too_large = DEFAULT_LIGHTGBM_GRID + (
+        LightGBMConfig(num_leaves=15, learning_rate=0.05, n_estimators=100, min_child_samples=20),
+    )
+    with pytest.raises(ValidationError, match="lightgbm_grid must have between 1 and 8 entries"):
+        ProjectConfig(lightgbm_grid=too_large)
+
+    # Extra keys rejected in LightGBMConfig
+    with pytest.raises(ValidationError):
+        LightGBMConfig(
+            num_leaves=15,
+            learning_rate=0.03,
+            n_estimators=200,
+            min_child_samples=20,
+            extra_field="rejected",  # type: ignore[call-arg]
         )

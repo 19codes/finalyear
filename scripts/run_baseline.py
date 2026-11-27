@@ -12,17 +12,21 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import lightgbm as lgb
 import pandas as pd
 import pyarrow.parquet as pq
 
 from driftcl.baselines import (
     FullRetrainBaselineForecaster,
+    GlobalLightGBMBaselineForecaster,
     NaiveRetrainBaselineForecaster,
     PersistenceForecaster,
     SeasonalNaiveForecaster,
     SelectionResult,
     StaticBaselineForecaster,
+    load_selected_lightgbm_config,
     load_selected_model_config,
+    run_lightgbm_selection,
     run_selection,
 )
 from driftcl.config import ProjectConfig, load_config
@@ -196,9 +200,20 @@ def create_forecaster(
     config: ProjectConfig,
     *,
     seed: int,
+    selected_lightgbm_cfg: Any = None,
 ) -> Any:
     """Instantiate forecaster corresponding to model_name."""
     norm_name = model_name.replace("_", "-")
+    if norm_name == "lightgbm":
+        if selected_lightgbm_cfg is None:
+            raise ValueError("selected_lightgbm_cfg is required for model 'lightgbm'")
+        return GlobalLightGBMBaselineForecaster(
+            selected_model_cfg,
+            config.evaluation,
+            config.baselines,
+            selected_lightgbm_cfg,
+            seed=seed,
+        )
     if norm_name == "static":
         return StaticBaselineForecaster(selected_model_cfg, config.evaluation, seed=seed)
     if norm_name == "full-retrain":
@@ -234,12 +249,18 @@ def main(
             "persistence",
             "seasonal-naive",
             "seasonal_naive",
+            "lightgbm",
         ],
         default="static",
     )
     parser.add_argument("--seed", type=str, default="42")
     parser.add_argument("--out", type=Path, default=None)
     parser.add_argument("--selected-model", type=Path, default=Path("configs/selected_model.yaml"))
+    parser.add_argument(
+        "--selected-lightgbm",
+        type=Path,
+        default=Path("configs/selected_lightgbm.yaml"),
+    )
     parser.add_argument("--config", type=Path, default=Path("configs/project.yaml"))
     parser.add_argument("--tracking-uri", type=str, default=None)
     parser.add_argument("--artifact-dir", type=Path, default=None)
@@ -260,6 +281,21 @@ def main(
         stream_df = pq.read_table(parquet_path).to_pandas()
         meta_df = pq.read_table(meta_path).to_pandas()
         effective_tracking_uri = args.tracking_uri or cfg.paths.mlflow_uri
+        norm_model = args.model.replace("_", "-")
+        if norm_model == "lightgbm":
+            res_lgbm = run_lightgbm_selection(
+                stream_df,
+                meta_df,
+                cfg,
+                out_path=args.out,
+                tracking_uri=effective_tracking_uri,
+                artifact_dir=args.artifact_dir,
+                git_sha=repo_state.git_sha,
+                git_clean=repo_state.is_clean,
+            )
+            print(f"Selection completed. Selected item: {res_lgbm.best_candidate.item}")
+            print(f"Saved to: {args.out}")
+            return 0
         res = execute_selection(
             stream_df,
             meta_df,
@@ -278,19 +314,41 @@ def main(
         repo_state = check_evaluate_guard(args.selected_model, provider=repo_state_provider)
         selected_model_cfg = load_selected_model_config(args.selected_model)
 
+        norm_model = args.model.replace("_", "-")
+        selected_lgbm_cfg = None
+        if norm_model == "lightgbm":
+            check_evaluate_guard(args.selected_lightgbm, provider=repo_state_provider)
+            selected_lgbm_cfg = load_selected_lightgbm_config(args.selected_lightgbm)
+
         if not parquet_path.is_file() or not meta_path.is_file():
             raise FileNotFoundError(f"Processed dataset files not found in {processed_dir}")
 
-        data_hashes = {
+        extra_eval_params: dict[str, str] = {
             "data_series_sha256": compute_file_sha256(parquet_path),
             "data_series_meta_sha256": compute_file_sha256(meta_path),
         }
+        if norm_model == "lightgbm":
+            assert selected_lgbm_cfg is not None
+            extra_eval_params["selected_lightgbm_sha256"] = compute_file_sha256(
+                args.selected_lightgbm
+            )
+            extra_eval_params["lightgbm_version"] = str(lgb.__version__)
+            extra_eval_params["lgbm_num_leaves"] = str(selected_lgbm_cfg.num_leaves)
+            extra_eval_params["lgbm_learning_rate"] = str(selected_lgbm_cfg.learning_rate)
+            extra_eval_params["lgbm_n_estimators"] = str(selected_lgbm_cfg.n_estimators)
+            extra_eval_params["lgbm_min_child_samples"] = str(selected_lgbm_cfg.min_child_samples)
 
         meta_df = pq.read_table(meta_path).to_pandas()
         seeds = [int(s.strip()) for s in args.seed.split(",") if s.strip()]
 
         for seed in seeds:
-            forecaster = create_forecaster(args.model, selected_model_cfg, cfg, seed=seed)
+            forecaster = create_forecaster(
+                args.model,
+                selected_model_cfg,
+                cfg,
+                seed=seed,
+                selected_lightgbm_cfg=selected_lgbm_cfg,
+            )
             sim = StreamSimulator.from_parquet(
                 processed_dir, config=cfg.simulator, data_config=cfg.data
             )
@@ -327,7 +385,7 @@ def main(
                 git_clean=repo_state.is_clean,
                 selected_model_path=args.selected_model,
                 eval_time_seconds=eval_duration,
-                extra_params=data_hashes,
+                extra_params=extra_eval_params,
                 extra_metrics=extra_metrics or None,
             )
             print(f"Logged evaluation run {run_id} (model={args.model}, seed={seed})")
