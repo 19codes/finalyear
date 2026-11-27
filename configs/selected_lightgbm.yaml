@@ -1,0 +1,21 @@
+lightgbm:
+  num_leaves: 15
+  learning_rate: 0.03
+  n_estimators: 200
+  min_child_samples: 20
+selection_metadata:
+  seed: 42
+  val_core_macro_mase: 0.6521121629784048
+  evaluated_candidates: 8
+  mlflow_run_id: 2f1cb1dbf260490fbc2bfa750c2a2120
+  git_sha: e038154ce22b0fb29de4b406902c16c74389d403
+  candidate_run_ids:
+  - 2f1cb1dbf260490fbc2bfa750c2a2120
+  - db0d2b16d3ce4b1ea4a11da08d8cf4f9
+  - 63854c3c543f4f3eb44fa5a15117b8f6
+  - b203b0d40d7f404f8b0a6c438ab3ec1b
+  - 29412296f1514eb092be147bee417099
+  - 2bb2320d4cd244c989c22058d54c2db9
+  - 7db7a6faa0f74954882bcb8e39a62164
+  - cc268337e89346c6b2f427d2a2fdfdeb
+  lightgbm_version: 4.7.0
