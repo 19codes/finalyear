@@ -219,3 +219,13 @@ Decision:
 8. Reporting: whatever the result, it is reported (rule 20); if LightGBM wins, that is a finding.
 Alternatives rejected: raw (unscaled) targets (the L1 loss would be dominated by large series, misaligned with macro-MASE); early stopping; a weekly cadence (D-021); a larger grid.
 Status: accepted (2026-11-18, team decision under the supervisor's delegation).
+
+## D-025 Compute reporting policy and deferred timing protocol
+Context: After M8a, a controlled re-run of 20 evaluation runs (static, full-retrain, naive-retrain and lightgbm, seeds 42-46, commit e3c746e, separate MLflow store) reproduced every original canonical_hash bit for bit, so the compute counters (optimizer steps, training samples) are exact and identical across seeds. Fit wall time on the development laptop (plugged in, in use, Windows Balanced power plan; hardware model and thread settings not recorded) varied by 2.3x to 4.5x (max/min) across runs that did identical work; for example LightGBM seed 44 took 272.9 s in one session and 92.7 s in another. The cause of the variation is not established.
+Decision:
+1. Fit wall time is reported per model as n, min, median, max and the max/min spread. The minimum is named the best-case figure. Cross-family ratios are given as a range (ratio of minima to ratio of medians) and labelled indicative, not a precise measurement.
+2. Compute counters (optimizer steps, training samples) are compared only within a model family (the three MLP baselines). A boosting round is not an SGD step and the LightGBM sample counter is rows x rounds (D-023, D-024), so fit wall time is the only quantity comparable across families.
+3. No repeat timing session is run now. A controlled timing protocol is part of M10: laptop plugged in, High performance power plan, other applications closed, models interleaved per seed, at least 5 repeats per model, and the power plan, hardware and thread settings recorded with the results.
+4. Headline accuracy results are unaffected; they remain the 22 evaluation runs in the main MLflow store.
+Alternatives rejected: repeating the session until the timings look stable; reporting a mean or median alone; comparing counters across model families; suppressing wall times.
+Status: accepted (2026-11-28, team decision under the supervisor's delegation).
