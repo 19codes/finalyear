@@ -3,11 +3,11 @@
 Updated by the /session-handoff workflow at the end of every session. Read this first every session.
 
 ## Current milestone
-M8a-3 - LightGBM selection and evaluation sweeps (Status: COMPLETE; D-025 recorded; next: no-new-runs analysis of logged forecasts).
+AN1-0 - No-new-runs analysis protocol pre-registered (D-026) (Status: COMPLETE; next: AN1-1 analysis library with tests).
 
 ## Completed
 - Milestone M0 completed (repo initialized, environment verified with all checks passed, pre-commit installed, smoke tests passing)
-- Decisions recorded in docs/DECISIONS.md: D-001 through D-025 (D-013 accepted; D-004 confirmed architecture freeze 2026-11-16; D-015 accepted by team agreement; D-018 pre-registered M3 baseline protocol accepted; D-019 supervisor delegation, h = 1 primary, h = 5 secondary, and protocol additions; D-020 decision-map framing, justified criterion, and drift-triggered comparator; D-021 global LightGBM baseline pulled forward as M8a with 20-business-day cadence; D-022 baseline determinism via isolated per-fit generators; D-023 compute and provenance logging contract; D-024 global LightGBM baseline pre-registration; D-025 compute reporting policy and deferred timing protocol)
+- Decisions recorded in docs/DECISIONS.md: D-001 through D-026 (D-013 accepted; D-004 confirmed architecture freeze 2026-11-16; D-015 accepted by team agreement; D-018 pre-registered M3 baseline protocol accepted; D-019 supervisor delegation, h = 1 primary, h = 5 secondary, and protocol additions; D-020 decision-map framing, justified criterion, and drift-triggered comparator; D-021 global LightGBM baseline pulled forward as M8a with 20-business-day cadence; D-022 baseline determinism via isolated per-fit generators; D-023 compute and provenance logging contract; D-024 global LightGBM baseline pre-registration; D-025 compute reporting policy and deferred timing protocol; D-026 no-new-runs forecast analysis pre-registration)
 - Spec issues recorded in docs/SPEC_ISSUES.md: entries 1 through 25 (#16 amended with team delegation, #20 M3 baseline cadence/window, #21 amended with M4 sample-level boolean mask freeze, #22 multi-seed count resolved by D-018 #8, #23 drift-triggered naive fine-tune comparator in M6, #24 global LightGBM baseline pulled forward as M8a, #25 dead test config keys data_dir and artifacts_dir fixed in H1)
 - Raw dataset profiled and documented in docs/DATA_PROFILE.md (including Section 7 updated with business-day active tier shift explanation)
 - Milestone M1 completed and verified:
@@ -93,9 +93,10 @@ M8a-3 - LightGBM selection and evaluation sweeps (Status: COMPLETE; D-025 record
   - 5-seed evaluation sweep executed from clean commit `e0edc699eff14cd424e2e9cf2b170bbc2d4dcc54`; all 5 runs (`seeds 42..46`) logged to `driftcl-evaluation` under `phase=evaluation` with complete compute metrics and data hashes.
   - Independent timing session (20 runs in `timing_2026-11-28/mlflow.db` run at commit `e3c746e`) confirmed 100% bit-identical reproducibility on `canonical_hash` and `unmasked_core_macro_mase` across all 20 runs while documenting laptop timing noise (D-025); evidence for compute and reproducibility only; the headline accuracy rows remain the 22 evaluation runs in the main store.
   - Benchmark results, per-tier tables, selection mechanics, compute accounting, and analysis documented in `docs/results/baseline_benchmark.md`.
+- AN1-0 (2026-11-28): D-026 fixes the analysis protocol (gate, seed averaging, paired moving-block bootstrap with L = 5, 20, 60, over-time, MASE-scale check, lower-volume hypothesis) before any forecast file is analysed. All 22 forecasts.parquet files verified present and aligned (94,354 rows, 94,342 scored, 94 series).
 
 ## In progress / resume point
-- Next: no-new-runs analysis of logged forecasts (static vs full-retrain over time and by tier, all tiers, paired block-bootstrap CIs; needs the local mlartifacts); then M5 prerequisites (holiday calendar SPEC_ISSUES #15, outlier Category_028 x Whse_A, natural-drift screening procedure declared in advance).
+- Next = AN1-1 (src/driftcl/analysis/ library + tests, D-026); then AN1-2 (scripts/analyze_forecasts.py, run on local mlartifacts, results in docs/results/forecast_analysis.md); then M5 prerequisites (holiday calendar SPEC_ISSUES #15, outlier Category_028 x Whse_A, natural-drift screening procedure declared in advance).
 
 ## Failing or skipped tests
 - (none) - 263 collected test items (255 test functions) across 15 test files, ruff and pyright clean:
@@ -177,9 +178,9 @@ M8a-3 - LightGBM selection and evaluation sweeps (Status: COMPLETE; D-025 record
 - Fit wall time on the development laptop varies up to 4.5x (max/min) across runs doing identical work; cause not established (laptop in use, Balanced power plan). Counters are exact. Controlled timing is deferred to M10, D-025.
 
 ## Next 3 actions
-1. No-new-runs analysis of logged forecasts (static vs full-retrain over time and by tier, all tiers, paired block-bootstrap CIs using local mlartifacts).
-2. M5 prerequisites: holiday calendar verification (SPEC_ISSUES #15), Category_028 x Whse_A outlier handling, and pre-declared natural-drift screening procedure.
-3. M5 Drift Detection v1 implementation (seasonal-naive reference model, holiday regressors, ADWIN on residuals).
+1. AN1-1 analysis library.
+2. AN1-2 script, run, results document.
+3. M5 prerequisites.
 
 ## Team roles (spec Sec 10)
 | Person | Role | Owns milestones |
