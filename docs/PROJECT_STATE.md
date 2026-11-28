@@ -3,11 +3,11 @@
 Updated by the /session-handoff workflow at the end of every session. Read this first every session.
 
 ## Current milestone
-M8a-2 - LightGBM grid config, selection runner, and guards (Status: COMPLETE; next: M8a-3 selection and evaluation sweeps).
+M8a-3 - LightGBM selection and evaluation sweeps (Status: COMPLETE; D-025 recorded; next: no-new-runs analysis of logged forecasts).
 
 ## Completed
 - Milestone M0 completed (repo initialized, environment verified with all checks passed, pre-commit installed, smoke tests passing)
-- Decisions recorded in docs/DECISIONS.md: D-001 through D-024 (D-013 accepted; D-004 confirmed architecture freeze 2026-11-16; D-015 accepted by team agreement; D-018 pre-registered M3 baseline protocol accepted; D-019 supervisor delegation, h = 1 primary, h = 5 secondary, and protocol additions; D-020 decision-map framing, justified criterion, and drift-triggered comparator; D-021 global LightGBM baseline pulled forward as M8a with 20-business-day cadence; D-022 baseline determinism via isolated per-fit generators; D-023 compute and provenance logging contract; D-024 global LightGBM baseline pre-registration)
+- Decisions recorded in docs/DECISIONS.md: D-001 through D-025 (D-013 accepted; D-004 confirmed architecture freeze 2026-11-16; D-015 accepted by team agreement; D-018 pre-registered M3 baseline protocol accepted; D-019 supervisor delegation, h = 1 primary, h = 5 secondary, and protocol additions; D-020 decision-map framing, justified criterion, and drift-triggered comparator; D-021 global LightGBM baseline pulled forward as M8a with 20-business-day cadence; D-022 baseline determinism via isolated per-fit generators; D-023 compute and provenance logging contract; D-024 global LightGBM baseline pre-registration; D-025 compute reporting policy and deferred timing protocol)
 - Spec issues recorded in docs/SPEC_ISSUES.md: entries 1 through 25 (#16 amended with team delegation, #20 M3 baseline cadence/window, #21 amended with M4 sample-level boolean mask freeze, #22 multi-seed count resolved by D-018 #8, #23 drift-triggered naive fine-tune comparator in M6, #24 global LightGBM baseline pulled forward as M8a, #25 dead test config keys data_dir and artifacts_dir fixed in H1)
 - Raw dataset profiled and documented in docs/DATA_PROFILE.md (including Section 7 updated with business-day active tier shift explanation)
 - Milestone M1 completed and verified:
@@ -86,13 +86,19 @@ M8a-2 - LightGBM grid config, selection runner, and guards (Status: COMPLETE; ne
   - `scripts/summarize_runs.py`: added `lightgbm` to canonical model ordering and enforced `selected_lightgbm_sha256` consistency across runs.
   - `tests/test_lightgbm_selection.py`, `tests/test_config.py`, `tests/test_run_baseline.py`: unit and integration tests covering selection rules, single fit, leakage guard, CLI evaluate/selection guards, MLflow logging, provenance, and compute metrics.
   - `src/driftcl/baselines/neural.py`, `src/driftcl/baselines/gbm.py`, `src/driftcl/baselines/selection.py`, `src/driftcl/evaluation/mlflow_logger.py`: verified byte-identical (0 lines diff).
+- Milestone M8a Slice 2b (M8a-2b) completed (2026-11-28, PR #20, feature commit `631ffe4`, merge `e3c746e`):
+  - `tests/test_summarize_runs.py`: added 3 unit tests covering `scripts/summarize_runs.py` LightGBM extensions: `test_summarize_runs_detects_differing_selected_lightgbm_sha256` (detects a differing selected_lightgbm_sha256), `test_summarize_runs_accepts_consistent_selected_lightgbm_sha256` (accepts a consistent one), and `test_summarize_runs_orders_lightgbm_after_naive_retrain_before_unknown` (orders lightgbm after naive-retrain and before unknown models).
+- Milestone M8a Slice 3 (M8a-3) completed (2026-11-28):
+  - Selection sweep on warm-up data (ticks 0..260, train 0..200, val 201..260, seed 42) executed from clean main commit `e038154`; all 8 candidates evaluated and logged to `driftcl-selection`; candidate 0 selected (`num_leaves = 15`, `learning_rate = 0.03`, `n_estimators = 200`, `min_child_samples = 20`, val core macro-MASE 0.6521, run ID `2f1cb1dbf260490fbc2bfa750c2a2120`); outcome committed to `configs/selected_lightgbm.yaml` in PR #19 (commit `d1b40f6`, merge `e0edc69`).
+  - 5-seed evaluation sweep executed from clean commit `e0edc699eff14cd424e2e9cf2b170bbc2d4dcc54`; all 5 runs (`seeds 42..46`) logged to `driftcl-evaluation` under `phase=evaluation` with complete compute metrics and data hashes.
+  - Independent timing session (20 runs in `timing_2026-11-28/mlflow.db` run at commit `e3c746e`) confirmed 100% bit-identical reproducibility on `canonical_hash` and `unmasked_core_macro_mase` across all 20 runs while documenting laptop timing noise (D-025); evidence for compute and reproducibility only; the headline accuracy rows remain the 22 evaluation runs in the main store.
+  - Benchmark results, per-tier tables, selection mechanics, compute accounting, and analysis documented in `docs/results/baseline_benchmark.md`.
 
 ## In progress / resume point
-- Next = M8a-3 (selection and evaluation sweeps; user runs selection on warm-up data, commits configs/selected_lightgbm.yaml, and runs the 5-seed evaluation sweep).
-- After M8a: no-new-runs analysis of logged forecasts (static vs full-retrain over time and by tier, all tiers, paired block-bootstrap CIs; needs the local mlartifacts); then M5 prerequisites (holiday calendar SPEC_ISSUES #15, outlier Category_028 x Whse_A, natural-drift screening procedure declared in advance).
+- Next: no-new-runs analysis of logged forecasts (static vs full-retrain over time and by tier, all tiers, paired block-bootstrap CIs; needs the local mlartifacts); then M5 prerequisites (holiday calendar SPEC_ISSUES #15, outlier Category_028 x Whse_A, natural-drift screening procedure declared in advance).
 
 ## Failing or skipped tests
-- (none) - 260 collected test items (252 test functions) across 15 test files, ruff and pyright clean:
+- (none) - 263 collected test items (255 test functions) across 15 test files, ruff and pyright clean:
   - tests/test_baselines_gbm.py: 14
   - tests/test_baselines_neural.py: 41 (43 items)
   - tests/test_batching.py: 24
@@ -107,17 +113,19 @@ M8a-2 - LightGBM grid config, selection runner, and guards (Status: COMPLETE; ne
   - tests/test_series.py: 22
   - tests/test_simulator.py: 18
   - tests/test_smoke.py: 2
-  - tests/test_summarize_runs.py: 9
+  - tests/test_summarize_runs.py: 12
 
 ## Experiments
 > [!NOTE]
 > Detailed benchmark tables, provenance, per-run MASE records, and analysis are recorded in [docs/results/baseline_benchmark.md](results/baseline_benchmark.md).
-> Evidence lives in git-ignored repo-root `mlflow.db` and `mlartifacts/`, backed up outside the repo on 2026-11-15.
+> Evidence lives in git-ignored repo-root `mlflow.db` and `mlartifacts/`, backed up outside the repo on 2026-11-15 and again on 2026-11-28 (`D:\final_year_project_v2\backup_2026-11-28`). The timing store at `D:\final_year_project_v2\timing_2026-11-28` (outside the repo, 20 runs at commit `e3c746e`) is evidence for compute and reproducibility only and is not part of that backup.
 > Processed data in `data/processed/` is untracked and git-ignored. Verified SHA-256:
 > - `series.parquet`: `91D393FCEE9F5F5CF9F3D2EB0B6D0FF4A0BA60BC33DD548099BE9387AD1708AB`
 > - `series_meta.parquet`: `FE8641EC002DBC7410FB83611FC41E8916F5F7B7F453B801560187381E42F9C1`
-> Selection runs (seed 42, tolerance 0.02, warm-up ticks 0..260 only, train 0..200, val 201..260): all 8 FINISHED, fit_count 1, neural_forecast_share 0.995, wall time about 59 seconds (timing, not a result), run from clean main commit `7777d81f28c2a33a69fbf172172752f626ea55c9`.
-> Evaluation sweep runs (seeds 42–46, eval ticks 261..1304) run from clean commit `dad5e72ae264a8ea65e783fb2e07714a91f1952f`.
+> Neural selection runs (seed 42, tolerance 0.02, warm-up ticks 0..260 only, train 0..200, val 201..260): all 8 FINISHED, fit_count 1, neural_forecast_share 0.995, wall time about 59 seconds (timing, not a result), run from clean main commit `7777d81f28c2a33a69fbf172172752f626ea55c9`.
+> LightGBM selection runs (seed 42, tolerance 0.02, warm-up ticks 0..260 only, train 0..200, val 201..260): all 8 FINISHED, fit_count 1, run from clean commit `e038154`.
+> M3 evaluation sweep runs (seeds 42–46, eval ticks 261..1304) run from clean commit `dad5e72ae264a8ea65e783fb2e07714a91f1952f`.
+> LightGBM evaluation sweep runs (seeds 42–46, eval ticks 261..1304) run from clean commit `e0edc699eff14cd424e2e9cf2b170bbc2d4dcc54`.
 
 | Date | MLflow run id | Config | Seeds | One-line takeaway |
 |---|---|---|---|---|
@@ -129,6 +137,14 @@ M8a-2 - LightGBM grid config, selection runner, and guards (Status: COMPLETE; ne
 | 2026-11-15 | `87a9a7de772d4a6d83cf29612cf71dd3` | cand 5: [64,32], drop=0.0, lr=0.003, 9632 params | 42 | validation, warm-up only, used for selection; NOT a headline result (val core macro-MASE 0.6793, ineligible > 2% tol, not selected) |
 | 2026-11-15 | `8f50a116d9a4480f879d2c3a93e9724f` | cand 6: [64,32], drop=0.1, lr=0.001, 9632 params | 42 | validation, warm-up only, used for selection; NOT a headline result (val core macro-MASE 0.6590, eligible, not selected) |
 | 2026-11-15 | `d6242dc2290e43349cdc383dda29d8fe` | cand 7: [64,32], drop=0.1, lr=0.003, 9632 params | 42 | validation, warm-up only, used for selection; NOT a headline result (val core macro-MASE 0.6614, eligible, not selected) |
+| 2026-11-27 | `2f1cb1dbf260490fbc2bfa750c2a2120` | lgbm cand 0: leaves=15, lr=0.03, n_est=200, min_child=20 | 42 | validation, warm-up only, used for selection; NOT a headline result (val core macro-MASE 0.6521, SELECTED WINNER, committed to configs/selected_lightgbm.yaml) |
+| 2026-11-27 | `db0d2b16d3ce4b1ea4a11da08d8cf4f9` | lgbm cand 1: leaves=15, lr=0.03, n_est=400, min_child=20 | 42 | validation, warm-up only, used for selection; NOT a headline result (val core macro-MASE 0.6529, eligible, not selected) |
+| 2026-11-27 | `63854c3c543f4f3eb44fa5a15117b8f6` | lgbm cand 2: leaves=15, lr=0.10, n_est=200, min_child=20 | 42 | validation, warm-up only, used for selection; NOT a headline result (val core macro-MASE 0.6558, eligible, not selected) |
+| 2026-11-27 | `b203b0d40d7f404f8b0a6c438ab3ec1b` | lgbm cand 3: leaves=15, lr=0.10, n_est=400, min_child=20 | 42 | validation, warm-up only, used for selection; NOT a headline result (val core macro-MASE 0.6612, eligible, not selected) |
+| 2026-11-27 | `29412296f1514eb092be147bee417099` | lgbm cand 4: leaves=31, lr=0.03, n_est=200, min_child=20 | 42 | validation, warm-up only, used for selection; NOT a headline result (val core macro-MASE 0.6548, eligible, not selected) |
+| 2026-11-27 | `2bb2320d4cd244c989c22058d54c2db9` | lgbm cand 5: leaves=31, lr=0.03, n_est=400, min_child=20 | 42 | validation, warm-up only, used for selection; NOT a headline result (val core macro-MASE 0.6577, eligible, not selected) |
+| 2026-11-27 | `7db7a6faa0f74954882bcb8e39a62164` | lgbm cand 6: leaves=31, lr=0.10, n_est=200, min_child=20 | 42 | validation, warm-up only, used for selection; NOT a headline result (val core macro-MASE 0.6597, eligible, not selected) |
+| 2026-11-27 | `cc268337e89346c6b2f427d2a2fdfdeb` | lgbm cand 7: leaves=31, lr=0.10, n_est=400, min_child=20 | 42 | validation, warm-up only, used for selection; NOT a headline result (val core macro-MASE 0.6662, ineligible > 2% tol, not selected) |
 | 2026-11-15 | `b08993c1c8ef4c649fe173556a692842` | persistence (reference baseline) | 42 | phase=evaluation: core macro-MASE 1.3785, pooled RMSE 270251.60, pooled WAPE 66.66% |
 | 2026-11-15 | `0e0dcd2011584c20b08d8d1fe3b2be1c` | seasonal-naive (reference baseline) | 42 | phase=evaluation: core macro-MASE 1.3589, pooled RMSE 273781.96, pooled WAPE 65.30% |
 | 2026-11-15 | `e4df0a1df82f4a0fb595567ba7354650` | static baseline | 42 | phase=evaluation: core macro-MASE 0.9469 |
@@ -146,17 +162,24 @@ M8a-2 - LightGBM grid config, selection runner, and guards (Status: COMPLETE; ne
 | 2026-11-15 | `b9b7cd93a17f4b5793ac87950cd963db` | naive-retrain baseline | 44 | phase=evaluation: core macro-MASE 0.9255 |
 | 2026-11-15 | `7db0a91dd949464dae886a9efcb38a6d` | naive-retrain baseline | 45 | phase=evaluation: core macro-MASE 0.9250 |
 | 2026-11-15 | `f7ec042030a740dab2e0ffff198bb0f3` | naive-retrain baseline | 46 | phase=evaluation: core macro-MASE 0.9255 (naive-retrain 5-seed mean: MASE 0.9249 ± 0.0008, fits 53) |
+| 2026-11-27 | `908f3275fb514a37a678c68b30213ff3` | lightgbm baseline | 42 | phase=evaluation: core macro-MASE 0.9260, pooled RMSE 204253.82, pooled WAPE 47.46% |
+| 2026-11-27 | `7a77befe00084c32a05de2b2f75749a5` | lightgbm baseline | 43 | phase=evaluation: core macro-MASE 0.9251, pooled RMSE 203534.04, pooled WAPE 47.27% |
+| 2026-11-27 | `8ec35bfda9284dc190543cf3670204d8` | lightgbm baseline | 44 | phase=evaluation: core macro-MASE 0.9251, pooled RMSE 203831.87, pooled WAPE 47.33% |
+| 2026-11-27 | `95e0d54e247b40b3a99e48951c714268` | lightgbm baseline | 45 | phase=evaluation: core macro-MASE 0.9258, pooled RMSE 203985.83, pooled WAPE 47.38% |
+| 2026-11-27 | `2e90ab2b0fc047e38392b3115d93954d` | lightgbm baseline | 46 | phase=evaluation: core macro-MASE 0.9257, pooled RMSE 203782.48, pooled WAPE 47.36% (lightgbm 5-seed mean: MASE 0.9256 ± 0.0004, fits 53) |
 
 ## Open issues / questions for the team
 - Supervisor delegated the decisions to the team on 2026-11-15 (D-019); no supervisor confirmation exists.
 - Holiday calendar for the reference model is unverified (SPEC_ISSUES 15); test candidates in M5
 - Extreme return day (Category_028 x Whse_A, -107,497): check outlier handling for drift in M5
 - selected_model_sha256 51af18530040f6bd4d76c04473237615802d9889526c0f453bfd6e02ab8ee535 (also in docs/results/baseline_benchmark.md) is the hash of the Windows working copy (CRLF line endings). The same file as stored in git (LF) hashes to 87205b70b861fdd65b6c76ff215feb9398f06fa81ebc62b10717ff87004fcba5. No .gitattributes exists. Do not add one or renormalise line endings without a decision, because the logged evaluation hash is tied to the Windows working copy bytes.
+- selected_lightgbm_sha256 db38cfd51d9467b52e2c0d31407f96ab2ba1e62da7dadd77ec0167e86a70ea0a (also in docs/results/baseline_benchmark.md) is the hash of the Windows working copy (CRLF line endings). The same file as stored in git (LF) hashes to 533d76c2668911876ef9bb4b9d86b6a1ad56b320acdb91a0f3c36e5f752a72a0. As with selected_model_sha256, no .gitattributes exists and line endings must not be renormalised.
+- Fit wall time on the development laptop varies up to 4.5x (max/min) across runs doing identical work; cause not established (laptop in use, Balanced power plan). Counters are exact. Controlled timing is deferred to M10, D-025.
 
 ## Next 3 actions
-1. M8a-2 selection runner and guards (typed LightGBM grid config, warm-up selection runner, selected_lightgbm.yaml evaluate guard).
-2. M8a-3 selection sweep and evaluation sweep (warm-up selection sweep, commit configs/selected_lightgbm.yaml, 5-seed evaluation sweep, benchmark documentation).
-3. No-new-runs analysis of logged forecasts (static vs full-retrain over time and by tier, all tiers, paired block-bootstrap CIs) and M5 prerequisites.
+1. No-new-runs analysis of logged forecasts (static vs full-retrain over time and by tier, all tiers, paired block-bootstrap CIs using local mlartifacts).
+2. M5 prerequisites: holiday calendar verification (SPEC_ISSUES #15), Category_028 x Whse_A outlier handling, and pre-declared natural-drift screening procedure.
+3. M5 Drift Detection v1 implementation (seasonal-naive reference model, holiday regressors, ADWIN on residuals).
 
 ## Team roles (spec Sec 10)
 | Person | Role | Owns milestones |
