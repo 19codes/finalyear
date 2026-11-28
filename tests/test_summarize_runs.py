@@ -362,3 +362,143 @@ def test_summarize_runs_canonical_model_ordering(tmp_path: Path) -> None:
         "full-retrain",
         "naive-retrain",
     ]
+
+
+def test_summarize_runs_detects_differing_selected_lightgbm_sha256(tmp_path: Path) -> None:
+    tracking_uri = f"sqlite:///{tmp_path / 'lgbm_sha_mlflow.db'}"
+    _init_experiment(tracking_uri, tmp_path)
+    mlflow.set_experiment("driftcl-evaluation")
+
+    with mlflow.start_run(run_name="lightgbm_42"):
+        mlflow.set_tag("phase", "evaluation")
+        mlflow.set_tag("model", "lightgbm")
+        mlflow.log_params(
+            {
+                "seed": "42",
+                "model_name": "lightgbm",
+                "selected_model_sha256": "same_model_hash",
+                "selected_lightgbm_sha256": "lgbm_aaa",
+            }
+        )
+        mlflow.log_metrics({"unmasked_core_macro_mae": 10.0})
+
+    with mlflow.start_run(run_name="lightgbm_43"):
+        mlflow.set_tag("phase", "evaluation")
+        mlflow.set_tag("model", "lightgbm")
+        mlflow.log_params(
+            {
+                "seed": "43",
+                "model_name": "lightgbm",
+                "selected_model_sha256": "same_model_hash",
+                "selected_lightgbm_sha256": "lgbm_bbb",
+            }
+        )
+        mlflow.log_metrics({"unmasked_core_macro_mae": 10.0})
+
+    with pytest.raises(ValueError, match="selected_lightgbm_sha256"):
+        summarize_evaluation_runs(tracking_uri=tracking_uri)
+
+    res_no_raise = summarize_evaluation_runs(tracking_uri=tracking_uri, raise_on_error=False)
+    assert "selected_lightgbm_sha256" in res_no_raise
+    assert "WARNING" in res_no_raise
+
+    ret = main(["--tracking-uri", tracking_uri])
+    assert ret != 0
+
+
+def test_summarize_runs_accepts_consistent_selected_lightgbm_sha256(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    tracking_uri = f"sqlite:///{tmp_path / 'lgbm_consistent_mlflow.db'}"
+    _init_experiment(tracking_uri, tmp_path)
+    mlflow.set_experiment("driftcl-evaluation")
+
+    with mlflow.start_run(run_name="static_42"):
+        mlflow.set_tag("phase", "evaluation")
+        mlflow.set_tag("model", "static")
+        mlflow.log_params(
+            {
+                "seed": "42",
+                "model_name": "static",
+                "selected_model_sha256": "same_model_hash",
+            }
+        )
+        mlflow.log_metrics(
+            {
+                "unmasked_core_macro_mae": 10.0,
+                "unmasked_core_macro_mase": 1.10,
+                "fit_count": 1.0,
+            }
+        )
+
+    for seed in ("42", "43"):
+        with mlflow.start_run(run_name=f"lightgbm_{seed}"):
+            mlflow.set_tag("phase", "evaluation")
+            mlflow.set_tag("model", "lightgbm")
+            mlflow.log_params(
+                {
+                    "seed": seed,
+                    "model_name": "lightgbm",
+                    "selected_model_sha256": "same_model_hash",
+                    "selected_lightgbm_sha256": "lgbm_hash_123",
+                }
+            )
+            mlflow.log_metrics(
+                {
+                    "unmasked_core_macro_mae": 9.0,
+                    "unmasked_core_macro_mase": 0.95,
+                    "fit_count": 53.0,
+                }
+            )
+
+    summary = summarize_evaluation_runs(tracking_uri=tracking_uri)
+    assert "| lightgbm | 2 |" in summary
+    captured = capsys.readouterr()
+    assert "selected_lightgbm_sha256" not in captured.err
+
+
+def test_summarize_runs_orders_lightgbm_after_naive_retrain_before_unknown(
+    tmp_path: Path,
+) -> None:
+    tracking_uri = f"sqlite:///{tmp_path / 'order_lgbm_mlflow.db'}"
+    _init_experiment(tracking_uri, tmp_path)
+    mlflow.set_experiment("driftcl-evaluation")
+
+    scrambled_models = [
+        "lightgbm",
+        "naive-retrain",
+        "aaa-unknown-model",
+        "static",
+        "persistence",
+        "full-retrain",
+        "seasonal-naive",
+    ]
+    for model_name in scrambled_models:
+        with mlflow.start_run(run_name=f"{model_name}_run"):
+            mlflow.set_tag("phase", "evaluation")
+            mlflow.set_tag("model", model_name)
+            mlflow.log_params(
+                {
+                    "seed": "42",
+                    "model_name": model_name,
+                    "selected_model_sha256": "same_hash",
+                }
+            )
+            mlflow.log_metrics({"unmasked_core_macro_mae": 1.0, "fit_count": 1.0})
+
+    summary = summarize_evaluation_runs(tracking_uri=tracking_uri)
+    lines = [
+        line
+        for line in summary.splitlines()
+        if line.startswith("|") and not line.startswith("| Model") and not line.startswith("|---")
+    ]
+    row_models = [line.split("|")[1].strip() for line in lines]
+    assert row_models == [
+        "persistence",
+        "seasonal-naive",
+        "static",
+        "full-retrain",
+        "naive-retrain",
+        "lightgbm",
+        "aaa-unknown-model",
+    ]
