@@ -3,7 +3,7 @@
 Updated by the /session-handoff workflow at the end of every session. Read this first every session.
 
 ## Current milestone
-AN1-0 - No-new-runs analysis protocol pre-registered (D-026) (Status: COMPLETE; next: AN1-1 analysis library with tests).
+AN1-1 - Analysis library (D-026) (Status: COMPLETE; next: AN1-2 script, run on local mlartifacts, results document).
 
 ## Completed
 - Milestone M0 completed (repo initialized, environment verified with all checks passed, pre-commit installed, smoke tests passing)
@@ -94,12 +94,22 @@ AN1-0 - No-new-runs analysis protocol pre-registered (D-026) (Status: COMPLETE; 
   - Independent timing session (20 runs in `timing_2026-11-28/mlflow.db` run at commit `e3c746e`) confirmed 100% bit-identical reproducibility on `canonical_hash` and `unmasked_core_macro_mase` across all 20 runs while documenting laptop timing noise (D-025); evidence for compute and reproducibility only; the headline accuracy rows remain the 22 evaluation runs in the main store.
   - Benchmark results, per-tier tables, selection mechanics, compute accounting, and analysis documented in `docs/results/baseline_benchmark.md`.
 - AN1-0 (2026-11-28): D-026 fixes the analysis protocol (gate, seed averaging, paired moving-block bootstrap with L = 5, 20, 60, over-time, MASE-scale check, lower-volume hypothesis) before any forecast file is analysed. All 22 forecasts.parquet files verified present and aligned (94,354 rows, 94,342 scored, 94 series).
+- Milestone AN1-1 completed (2026-11-29):
+  - `src/driftcl/analysis/panel.py`: `SeriesKey` (`tuple[str, str]`), `build_abs_error_matrix` (NaN cell on unscored/missing, duplicate and non-finite validations), `assert_same_valid_pattern` (validates matching shapes and NaN patterns with offending key named), `average_abs_errors` (elementwise mean with NaN-pattern validation), `SeriesInfo`, `build_series_info` (inclusion flags and volume from official `SeriesMetrics`), `tier_mask` (`all` and tier filter).
+  - `src/driftcl/analysis/bootstrap.py`: `make_block_weights` (vectorised moving-block bootstrap with exact truncation logic), `weighted_series_mae` (vectorised matrix product without Python loops), `macro_metric_point` (unweighted point estimate reproducing `evaluate_cohort`), `macro_metric_samples` (per-resample means dropping zero-weight/excluded/non-finite-scale series without warnings), `paired_macro_samples` (vectorised paired differences across models), `percentile_interval` (linear empirical percentiles), `paired_difference`, `spearman_rho` (pure numpy with average ranks for ties), `log_mae_ratio`, `spearman_rows`, `lower_volume_point` (volume vs log MAE ratio rank correlation), `lower_volume_samples` (resample distribution of volume rank correlations).
+  - `src/driftcl/analysis/summaries.py`: `quantile_summary` (min, p10, p25, p50, p75, p90, max on finite values), `top_k_share` (largest k finite values share of sum), `win_counts` (strict pairwise comparisons with ties), `yearly_macro_mase` (per-year macro-MASE and series count handling absent and invalid-scale series).
+  - `src/driftcl/analysis/gate.py`: `GateError`, `StreamContext`, `TierSummary`, `load_stream_context` (replays StreamSimulator collecting pre-eval history and first-seen ticks with specified configs), `score_forecasts_like_logger` (reconstructs table and invokes `score_forecast_result`), `compare_to_logged` (strict count matching, relative tolerance on floats, NaN==NaN), `logged_tier_summary` (builds TierSummary from MLflow metric names without inventing counts).
+  - `tests/test_analysis_panel.py`, `tests/test_analysis_bootstrap.py`, `tests/test_analysis_summaries.py`, `tests/test_analysis_gate.py`: 41 unit and equivalence tests verifying seed-average identity, block construction, tie ranking, gate failure detection, and mathematical equivalence between official evaluation report, logger recompute, and panel calculation.
 
 ## In progress / resume point
-- Next = AN1-1 (src/driftcl/analysis/ library + tests, D-026); then AN1-2 (scripts/analyze_forecasts.py, run on local mlartifacts, results in docs/results/forecast_analysis.md); then M5 prerequisites (holiday calendar SPEC_ISSUES #15, outlier Category_028 x Whse_A, natural-drift screening procedure declared in advance).
+- Next = AN1-2 (scripts/analyze_forecasts.py, run on local mlartifacts, results in docs/results/forecast_analysis.md); then M5 prerequisites (holiday calendar SPEC_ISSUES #15, outlier Category_028 x Whse_A, natural-drift screening procedure declared in advance).
 
 ## Failing or skipped tests
-- (none) - 263 collected test items (255 test functions) across 15 test files, ruff and pyright clean:
+- (none) - 304 collected test items (296 test functions) across 19 test files, ruff and pyright clean:
+  - tests/test_analysis_bootstrap.py: 17
+  - tests/test_analysis_gate.py: 11
+  - tests/test_analysis_panel.py: 8
+  - tests/test_analysis_summaries.py: 5
   - tests/test_baselines_gbm.py: 14
   - tests/test_baselines_neural.py: 41 (43 items)
   - tests/test_batching.py: 24
@@ -178,9 +188,9 @@ AN1-0 - No-new-runs analysis protocol pre-registered (D-026) (Status: COMPLETE; 
 - Fit wall time on the development laptop varies up to 4.5x (max/min) across runs doing identical work; cause not established (laptop in use, Balanced power plan). Counters are exact. Controlled timing is deferred to M10, D-025.
 
 ## Next 3 actions
-1. AN1-1 analysis library.
-2. AN1-2 script, run, results document.
-3. M5 prerequisites.
+1. AN1-2 script, run, results document.
+2. M5 prerequisites.
+3. M5 drift detection v1.
 
 ## Team roles (spec Sec 10)
 | Person | Role | Owns milestones |
