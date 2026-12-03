@@ -3,7 +3,7 @@
 Updated by the /session-handoff workflow at the end of every session. Read this first every session.
 
 ## Current milestone
-AN1-2 - Analysis script (D-026, D-027) (Status: script built, not yet run on real data; next: run scripts/analyze_forecasts.py on local mlartifacts and write docs/results/forecast_analysis.md).
+AN1-3 - Forecast analysis reading committed (Status: COMPLETE; next: M5 prerequisites and M5 drift detection v1).
 
 ## Completed
 - Milestone M0 completed (repo initialized, environment verified with all checks passed, pre-commit installed, smoke tests passing)
@@ -105,9 +105,14 @@ AN1-2 - Analysis script (D-026, D-027) (Status: script built, not yet run on rea
   - `src/driftcl/analysis/report.py` & `__init__.py`: pure report computation and deterministic ASCII markdown renderer implementing all 10 sections and rule labels of D-026/D-027 (`compute_analysis_results`, `render_forecast_analysis_markdown`, `analyze_and_render`, `classify_distinguishability`, `classify_interpretation`, `classify_lower_volume_verdict`, `evaluate_seed_average_identity`, D-027 constants).
   - `scripts/analyze_forecasts.py`: CLI and `run_analysis` orchestrating SHA-256 checks, MLflow run discovery, artifact download, per-run gate, official scorer inclusion/scale consistency, seed-average identity verification, `--gate-only` table output, and report generation (tested on synthetic SQLite MLflow stores only; NOT run against real store).
   - `tests/test_analysis_report.py`, `tests/test_analyze_forecasts_script.py`: 32 unit, independent-oracle, and isolated synthetic SQLite MLflow integration tests covering determinism, pair direction, oracle intervals/scale checks/over-time/win counts/lower-volume/median r_s, rule classifications, boundary cases, missing-tier GateError handling, isolated hard stops, 10-section report structure with zero prose conclusions, and D-027 constants.
+- Milestone AN1-2 run and AN1-3 reading (2026-12-04):
+  - Executed at commit `73539e4` using command `uv run python scripts/analyze_forecasts.py` (all D-026/D-027 defaults).
+  - Gate verification: PASS across all 22 runs x 4 tiers and all 32 seed-average identity rows.
+  - Generated `docs/results/forecast_analysis.md` (SHA-256 `5434EDD119087ADEC65B21E21E28F0AAE788E9D27D2953E27063856C0A9CD36C`); second reproducibility run to a temporary file differed only in the Command line and clean flag (`clean: False` due to untracked report).
+  - Added reading [docs/results/forecast_analysis_reading.md](results/forecast_analysis_reading.md) and updated [docs/results/baseline_benchmark.md](results/baseline_benchmark.md), [docs/BUILD_PLAN.md](BUILD_PLAN.md), and [docs/PROJECT_STATE.md](PROJECT_STATE.md); no code or test changes (test count unchanged at 336).
 
 ## In progress / resume point
-- Next = run `scripts/analyze_forecasts.py` on local `mlartifacts` / `mlflow.db`, generate `docs/results/forecast_analysis.md`, and mark AN1-2 done in `docs/BUILD_PLAN.md`; then M5 prerequisites (holiday calendar SPEC_ISSUES #15, outlier Category_028 x Whse_A, natural-drift screening procedure declared in advance).
+- Next = M5 prerequisites (holiday calendar SPEC_ISSUES #15 and country_calendars [IN, US] marked TUNE; outlier Category_028 x Whse_A -107,497; natural-drift screening procedure declared in advance, D-019 3b / D-020 #6), then M5 drift detection v1.
 
 ## Failing or skipped tests
 - (none) - 336 collected test items (328 test functions) across 21 test files, ruff and pyright clean:
