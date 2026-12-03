@@ -3,11 +3,11 @@
 Updated by the /session-handoff workflow at the end of every session. Read this first every session.
 
 ## Current milestone
-AN1-1 - Analysis library (D-026) (Status: COMPLETE; next: AN1-2 script, run on local mlartifacts, results document).
+AN1-2 - Analysis script (D-026, D-027) (Status: script built, not yet run on real data; next: run scripts/analyze_forecasts.py on local mlartifacts and write docs/results/forecast_analysis.md).
 
 ## Completed
 - Milestone M0 completed (repo initialized, environment verified with all checks passed, pre-commit installed, smoke tests passing)
-- Decisions recorded in docs/DECISIONS.md: D-001 through D-026 (D-013 accepted; D-004 confirmed architecture freeze 2026-11-16; D-015 accepted by team agreement; D-018 pre-registered M3 baseline protocol accepted; D-019 supervisor delegation, h = 1 primary, h = 5 secondary, and protocol additions; D-020 decision-map framing, justified criterion, and drift-triggered comparator; D-021 global LightGBM baseline pulled forward as M8a with 20-business-day cadence; D-022 baseline determinism via isolated per-fit generators; D-023 compute and provenance logging contract; D-024 global LightGBM baseline pre-registration; D-025 compute reporting policy and deferred timing protocol; D-026 no-new-runs forecast analysis pre-registration)
+- Decisions recorded in docs/DECISIONS.md: D-001 through D-027 (D-013 accepted; D-004 confirmed architecture freeze 2026-11-16; D-015 accepted by team agreement; D-018 pre-registered M3 baseline protocol accepted; D-019 supervisor delegation, h = 1 primary, h = 5 secondary, and protocol additions; D-020 decision-map framing, justified criterion, and drift-triggered comparator; D-021 global LightGBM baseline pulled forward as M8a with 20-business-day cadence; D-022 baseline determinism via isolated per-fit generators; D-023 compute and provenance logging contract; D-024 global LightGBM baseline pre-registration; D-025 compute reporting policy and deferred timing protocol; D-026 no-new-runs forecast analysis pre-registration; D-027 D-026 implementation clarifications)
 - Spec issues recorded in docs/SPEC_ISSUES.md: entries 1 through 25 (#16 amended with team delegation, #20 M3 baseline cadence/window, #21 amended with M4 sample-level boolean mask freeze, #22 multi-seed count resolved by D-018 #8, #23 drift-triggered naive fine-tune comparator in M6, #24 global LightGBM baseline pulled forward as M8a, #25 dead test config keys data_dir and artifacts_dir fixed in H1)
 - Raw dataset profiled and documented in docs/DATA_PROFILE.md (including Section 7 updated with business-day active tier shift explanation)
 - Milestone M1 completed and verified:
@@ -100,16 +100,23 @@ AN1-1 - Analysis library (D-026) (Status: COMPLETE; next: AN1-2 script, run on l
   - `src/driftcl/analysis/summaries.py`: `quantile_summary` (min, p10, p25, p50, p75, p90, max on finite values), `top_k_share` (largest k finite values share of sum), `win_counts` (strict pairwise comparisons with ties), `yearly_macro_mase` (per-year macro-MASE and series count handling absent and invalid-scale series).
   - `src/driftcl/analysis/gate.py`: `GateError`, `StreamContext`, `TierSummary`, `load_stream_context` (replays StreamSimulator collecting pre-eval history and first-seen ticks with specified configs), `score_forecasts_like_logger` (reconstructs table and invokes `score_forecast_result`), `compare_to_logged` (strict count matching, relative tolerance on floats, NaN==NaN), `logged_tier_summary` (builds TierSummary from MLflow metric names without inventing counts).
   - `tests/test_analysis_panel.py`, `tests/test_analysis_bootstrap.py`, `tests/test_analysis_summaries.py`, `tests/test_analysis_gate.py`: 41 unit and equivalence tests verifying seed-average identity, block construction, tie ranking, gate failure detection, and mathematical equivalence between official evaluation report, logger recompute, and panel calculation.
+- AN1-2 (script built, not yet run):
+  - `docs/DECISIONS.md`: appended D-027 fixing implementation clarifications (fresh RNG per block length, 6 formal pairs x 3 formal tiers, distinguishability/sign-flip rule, L=20 interpretation rule, seed-average identity check, tick/series/inclusion consistency, NaN lower-volume bootstrap handling, 22-run discovery and SHA-256 verification).
+  - `src/driftcl/analysis/report.py` & `__init__.py`: pure report computation and deterministic ASCII markdown renderer implementing all 10 sections and rule labels of D-026/D-027 (`compute_analysis_results`, `render_forecast_analysis_markdown`, `analyze_and_render`, `classify_distinguishability`, `classify_interpretation`, `classify_lower_volume_verdict`, `evaluate_seed_average_identity`, D-027 constants).
+  - `scripts/analyze_forecasts.py`: CLI and `run_analysis` orchestrating SHA-256 checks, MLflow run discovery, artifact download, per-run gate, official scorer inclusion/scale consistency, seed-average identity verification, `--gate-only` table output, and report generation (tested on synthetic SQLite MLflow stores only; NOT run against real store).
+  - `tests/test_analysis_report.py`, `tests/test_analyze_forecasts_script.py`: 32 unit, independent-oracle, and isolated synthetic SQLite MLflow integration tests covering determinism, pair direction, oracle intervals/scale checks/over-time/win counts/lower-volume/median r_s, rule classifications, boundary cases, missing-tier GateError handling, isolated hard stops, 10-section report structure with zero prose conclusions, and D-027 constants.
 
 ## In progress / resume point
-- Next = AN1-2 (scripts/analyze_forecasts.py, run on local mlartifacts, results in docs/results/forecast_analysis.md); then M5 prerequisites (holiday calendar SPEC_ISSUES #15, outlier Category_028 x Whse_A, natural-drift screening procedure declared in advance).
+- Next = run `scripts/analyze_forecasts.py` on local `mlartifacts` / `mlflow.db`, generate `docs/results/forecast_analysis.md`, and mark AN1-2 done in `docs/BUILD_PLAN.md`; then M5 prerequisites (holiday calendar SPEC_ISSUES #15, outlier Category_028 x Whse_A, natural-drift screening procedure declared in advance).
 
 ## Failing or skipped tests
-- (none) - 304 collected test items (296 test functions) across 19 test files, ruff and pyright clean:
+- (none) - 336 collected test items (328 test functions) across 21 test files, ruff and pyright clean:
   - tests/test_analysis_bootstrap.py: 17
   - tests/test_analysis_gate.py: 11
   - tests/test_analysis_panel.py: 8
+  - tests/test_analysis_report.py: 13
   - tests/test_analysis_summaries.py: 5
+  - tests/test_analyze_forecasts_script.py: 19
   - tests/test_baselines_gbm.py: 14
   - tests/test_baselines_neural.py: 41 (43 items)
   - tests/test_batching.py: 24
