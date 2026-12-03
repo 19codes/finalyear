@@ -71,6 +71,7 @@ All 22 runs logged to MLflow experiment `driftcl-evaluation` under `phase=evalua
   - The data hashes logged in the 5 LightGBM evaluation runs (data_series_sha256, data_series_meta_sha256) equal the listed hashes (case-insensitive compare).
 - **Evidence store**:
   - Local SQLite tracking URI `sqlite:///mlflow.db` and artifact repository `mlartifacts/` (git-ignored, backed up outside the repository on 2026-11-15 and again on 2026-11-28; timing store location `D:\final_year_project_v2\timing_2026-11-28`, outside the repo).
+  - Paired bootstrap intervals, over-time, MASE-scale and lower-volume results: docs/results/forecast_analysis.md (reading: docs/results/forecast_analysis_reading.md).
 
 ## Per-Tier Results
 
@@ -120,7 +121,7 @@ Results across all three tiers defined in D-010: core = 900 or more active busin
 | naive-retrain | 0.9249 ± 0.0008 | 1.2338 ± 0.0009 | 4.1864 ± 0.0067 |
 | lightgbm | 0.9256 ± 0.0004 | 1.2268 ± 0.0002 | 4.1621 ± 0.0001 |
 
-Note on sparse tier MASE scale: sparse macro-MASE is 4.16 to 7.93 across models, far above core and extended. On the sparse tier static is clearly worst on macro-MAE (116.00 vs about 96.1 for full-retrain, naive-retrain, lightgbm) and on pooled RMSE (1660.43 vs about 1534), yet on sparse macro-MASE static (4.1764) is lower than full-retrain (4.1927) and naive-retrain (4.1864). The metrics disagree on these models, so the sparse-tier MASE ordering is NOT interpreted. A possible cause, untested: very small MASE scale denominators on intermittent series. To be checked by the MASE-scale distribution check in the planned no-new-runs analysis.
+Note on sparse tier MASE scale: sparse macro-MASE is 4.16 to 7.93 across models, far above core and extended. On the sparse tier static is clearly worst on macro-MAE (116.00 vs about 96.1 for full-retrain, naive-retrain, lightgbm) and on pooled RMSE (1660.43 vs about 1534), yet on sparse macro-MASE static (4.1764) is lower than full-retrain (4.1927) and naive-retrain (4.1864). The MASE-scale check (D-026 item 7) is reported in docs/results/forecast_analysis.md section 7; sparse and extended macro-MASE are concentrated in a few series, and pair orderings are interpretable only where the interpretation rule says so (section 5 of that report).
 
 ## LightGBM Selection (M8a)
 
@@ -190,7 +191,7 @@ Despite the wall-clock variability, algorithmic determinism was verified: exactl
    - **Core Macro-MASE**: full-retrain (0.9171) < naive-retrain (0.9249) < lightgbm (0.9256) < static (0.9466) < seasonal-naive (1.3589) < persistence (1.3785). The ranges overlap: naive-retrain 0.9235 to 0.9255, lightgbm 0.9251 to 0.9260 (overlap 0.9251 to 0.9255).
    - **Core Macro-MAE / Pooled RMSE / Pooled WAPE**: lightgbm is not better than static on these three metrics; the seed ranges overlap (e.g. core MAE static 44943 to 45435, lightgbm 45280 to 45470), so they are indistinguishable at seed level (core RMSE static 202456 to 204201, lightgbm 203534 to 204254; core WAPE static 46.91% to 47.43%, lightgbm 47.27% to 47.46%).
    - **Extended Tier**: lightgbm achieves the lowest error across Macro-MAE (2273.87), Pooled WAPE (99.16%), and Macro-MASE (1.2268) with non-overlapping ranges. On pooled RMSE, naive-retrain is lowest (18233.72) and lightgbm (18399.85) is not.
-   - **Sparse Tier**: lightgbm has the lowest mean macro-MASE (4.1621; range 4.1620 to 4.1622 vs full-retrain 4.1845 to 4.2095, no overlap) but sparse macro-MASE is not interpreted (see the note). On sparse macro-MAE lightgbm (96.06) and full-retrain (96.08) have overlapping ranges; on sparse pooled RMSE naive-retrain is lowest (1533.63); on pooled WAPE lightgbm 100.35 and full-retrain 100.36 are a tie.
+   - **Sparse Tier**: lightgbm has the lowest mean macro-MASE (4.1621; range 4.1620 to 4.1622 vs full-retrain 4.1845 to 4.2095, no overlap); the MASE-scale check (D-026 item 7) is reported in docs/results/forecast_analysis.md section 7; sparse and extended macro-MASE are concentrated in a few series, and pair orderings are interpretable only where the interpretation rule says so (section 5 of that report). On sparse macro-MAE lightgbm (96.06) and full-retrain (96.08) have overlapping ranges; on sparse pooled RMSE naive-retrain is lowest (1533.63); on pooled WAPE lightgbm 100.35 and full-retrain 100.36 are a tie.
 2. **Relative differences** *(derived from logged means on core Macro-MASE)*:
    - static minus full-retrain = 0.0294 (from unrounded means 0.946551 and 0.917121; earlier 0.0295 subtracted rounded means)
    - naive-retrain minus full-retrain = 0.0078
@@ -202,4 +203,4 @@ Despite the wall-clock variability, algorithmic determinism was verified: exactl
 6. **Per-seed ranges** *(from the per-run table above)*:
    - Core macro-MASE ranges: full-retrain 0.9159 to 0.9179, naive-retrain 0.9235 to 0.9255, lightgbm 0.9251 to 0.9260, static 0.9447 to 0.9486.
    - Naive-retrain 0.9235 to 0.9255 and lightgbm 0.9251 to 0.9260 overlap. Full-retrain and static ranges overlap with no other model.
-7. **HYPOTHESIS (not a finding)**: lightgbm may do comparatively better on lower-volume series (extended tier lead on MAE, WAPE, MASE) and worse on the high-volume core tier. To be tested in the no-new-runs analysis. Seed ranges cover seed noise only; formal comparisons need paired block-bootstrap CIs (D-019); none were computed here. Nothing was tuned after seeing these results.
+7. **Lower-volume comparison**: Tested under the pre-registered rule (D-026 item 8): supported for lightgbm vs full-retrain (Spearman rho 0.205 over 82 series, interval excludes 0 on the positive side at block lengths 5, 20 and 60). Small effect, one comparison, secondary comparisons not established. See docs/results/forecast_analysis_reading.md section 7. Seed ranges cover seed noise only; formal comparisons need paired block-bootstrap CIs (D-019); none were computed here. Nothing was tuned after seeing these results.
