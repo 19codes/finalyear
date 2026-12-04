@@ -13,7 +13,7 @@ Status: a reading of docs/results/forecast_analysis.md, written 2026-12-04. This
 ## 2. Series sets
 
 - Tiers: core 41 series, extended 22, sparse 31 (94 in total). Macro-MAE uses every series of a tier. Macro-MASE uses 41, 22 and 16 series respectively.
-- The evaluation config excludes a series from MASE if it has fewer than min_history_days = 60 pre-evaluation observations. A read-only check on 2026-12-04 (not one of the protocol outputs) found 12 sparse series with no pre-evaluation history (first seen at or after tick 261) and 1 sparse series with fewer than 60 observations. These account for 13 of the 15 sparse series outside the macro-MASE set. The other 2 were not examined.
+- The evaluation config excludes a series from MASE if it has fewer than min_history_days = 60 pre-evaluation observations. A read-only check on 2026-12-04 (not one of the protocol outputs) found 12 sparse series with no pre-evaluation history (first seen at or after tick 261) and 1 sparse series with fewer than 60 observations. These account for 13 of the 15 sparse series outside the macro-MASE set. The other 2 were examined in a second read-only check on 2026-12-04 (also not a protocol output): both have at least 60 pre-evaluation observations (Category_025 x Whse_S and Category_010 x Whse_S) and a frozen lag-5 MASE scale of exactly 0, so MASE is undefined for them (D-016 4); they keep MAE. Together 12 + 1 + 2 = 15 sparse series are outside the macro-MASE set and 16 are inside.
 
 ## 3. Core tier (41 series)
 
