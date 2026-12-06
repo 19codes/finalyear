@@ -280,10 +280,65 @@ class SelectionConfig(BaseModel):
         return self
 
 
+class ReferenceModelConfig(BaseModel):
+    """Quarterly-frozen seasonal reference model and holiday suppression config (D-028, M5)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    refresh_every_days: int = 90
+    holiday_window_days: int = 0
+    country_calendars: tuple[str, ...] = ("IN", "US")
+
+    @model_validator(mode="after")
+    def _validate_reference_model_config(self) -> Self:
+        if self.refresh_every_days < 1:
+            raise ValueError(
+                f"reference_model.refresh_every_days ({self.refresh_every_days}) must be >= 1"
+            )
+        if self.holiday_window_days < 0:
+            raise ValueError(
+                f"reference_model.holiday_window_days ({self.holiday_window_days}) must be >= 0"
+            )
+        if any(not c.strip() for c in self.country_calendars):
+            raise ValueError("reference_model.country_calendars entries must be non-empty")
+        return self
+
+
+class DriftConfig(BaseModel):
+    """Residual drift detector, cooldown, and frozen-std normalizer config (D-028..D-030, M5)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    detector: Literal["adwin", "page_hinkley"] = "adwin"
+    adwin_delta: float = 0.002
+    cooldown_days: int = 14
+    severity_override_z: float = 6.0
+    baseline_std_window_days: int = 60
+
+    @model_validator(mode="after")
+    def _validate_drift_config(self) -> Self:
+        if not (0.0 < self.adwin_delta < 1.0):
+            raise ValueError(
+                f"drift.adwin_delta ({self.adwin_delta}) must satisfy 0.0 < adwin_delta < 1.0"
+            )
+        if self.cooldown_days < 0:
+            raise ValueError(f"drift.cooldown_days ({self.cooldown_days}) must be >= 0")
+        if self.severity_override_z <= 0.0:
+            raise ValueError(
+                f"drift.severity_override_z ({self.severity_override_z}) must be > 0.0"
+            )
+        if self.baseline_std_window_days < 1:
+            raise ValueError(
+                f"drift.baseline_std_window_days ({self.baseline_std_window_days}) must be >= 1"
+            )
+        return self
+
+
 class ProjectConfig(BaseModel):
     """Root configuration object loaded from configs/project.yaml.
 
-    Paths, data, simulator, evaluation, model, baselines, and selection sections are strictly typed.
+    Paths, data, simulator, evaluation, model, baselines, selection, lightgbm_grid,
+    reference_model, and drift sections are strictly typed.
     Other sections are preserved as dicts until their respective milestones.
     """
 
@@ -343,9 +398,10 @@ class ProjectConfig(BaseModel):
             )
         return self
 
+    reference_model: ReferenceModelConfig = Field(default_factory=ReferenceModelConfig)
+    drift: DriftConfig = Field(default_factory=DriftConfig)
+
     # Untyped sections (to be typed in subsequent milestones)
-    reference_model: dict[str, Any] = Field(default_factory=dict)
-    drift: dict[str, Any] = Field(default_factory=dict)
     ewc: dict[str, Any] = Field(default_factory=dict)
     replay: dict[str, Any] = Field(default_factory=dict)
     retrain: dict[str, Any] = Field(default_factory=dict)
