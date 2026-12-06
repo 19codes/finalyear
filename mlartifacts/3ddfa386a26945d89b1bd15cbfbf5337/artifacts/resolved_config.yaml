@@ -1,0 +1,117 @@
+seed: 42
+paths:
+  raw_dir: data\raw
+  processed_dir: data\processed
+  mlflow_uri: sqlite:///mlflow.db
+data:
+  granularity: business_day
+  window_start: '2012-01-01'
+  window_end: '2016-12-31'
+  tier_threshold_core: 900
+  tier_threshold_extended: 500
+  undated_flag_share: 0.05
+simulator:
+  cohort: all
+  start_date: null
+  end_date: null
+evaluation:
+  min_history_days: 60
+  min_eval_days: 1
+  mase_seasonal_period: 5
+  mase_warmup_days: 60
+  eval_start_tick: 261
+  d013_trailing_zero_days: 30
+model:
+  lag_window: 20
+  series_embed_dim: 8
+  hidden_dims:
+  - 32
+  - 16
+  dropout: 0.1
+  max_series_capacity: 128
+  loss: l1
+  learning_rate: 0.001
+  weight_decay: 0.0001
+  epochs: 15
+  batch_size: 1024
+baselines:
+  retrain_every_days: 20
+selection:
+  train_end_tick: 200
+  val_start_tick: 201
+  val_end_tick: 260
+  seed: 42
+  relative_tolerance: 0.02
+  grid:
+  - hidden_dims:
+    - 32
+    - 16
+    dropout: 0.0
+    learning_rate: 0.001
+  - hidden_dims:
+    - 32
+    - 16
+    dropout: 0.0
+    learning_rate: 0.003
+  - hidden_dims:
+    - 32
+    - 16
+    dropout: 0.1
+    learning_rate: 0.001
+  - hidden_dims:
+    - 32
+    - 16
+    dropout: 0.1
+    learning_rate: 0.003
+  - hidden_dims:
+    - 64
+    - 32
+    dropout: 0.0
+    learning_rate: 0.001
+  - hidden_dims:
+    - 64
+    - 32
+    dropout: 0.0
+    learning_rate: 0.003
+  - hidden_dims:
+    - 64
+    - 32
+    dropout: 0.1
+    learning_rate: 0.001
+  - hidden_dims:
+    - 64
+    - 32
+    dropout: 0.1
+    learning_rate: 0.003
+reference_model:
+  refresh_every_days: 90
+  holiday_window_days: 3
+  country_calendars:
+  - IN
+  - US
+drift:
+  detector: adwin
+  adwin_delta: 0.002
+  cooldown_days: 14
+  severity_override_z: 6.0
+  baseline_std_window_days: 60
+ewc:
+  lambda_grid:
+  - 0.0
+  - 10.0
+  - 100.0
+  - 1000.0
+  fisher_decay_gamma: 0.9
+  lambda_scaling: static
+  lambda_min: 1.0
+  lambda_max: 1000.0
+  min_history_for_scaling_days: 60
+replay:
+  buffer_size: 2000
+  sampling: reservoir_task_aware
+  recency_decay: 0.0
+retrain:
+  fallback_validation_days: 5
+  min_retention_pool: 5
+serving:
+  poll_interval_s: 5

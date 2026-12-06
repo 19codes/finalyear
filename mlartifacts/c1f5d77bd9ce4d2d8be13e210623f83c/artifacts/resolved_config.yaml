@@ -1,0 +1,104 @@
+seed: 42
+paths:
+  raw_dir: data\raw
+  processed_dir: data\processed
+  mlflow_uri: sqlite:///mlflow.db
+data:
+  granularity: business_day
+  window_start: '2012-01-02'
+  window_end: '2012-02-03'
+  tier_threshold_core: 900
+  tier_threshold_extended: 500
+  undated_flag_share: 0.05
+simulator:
+  cohort: core
+  start_date: null
+  end_date: null
+evaluation:
+  min_history_days: 2
+  min_eval_days: 1
+  mase_seasonal_period: 1
+  mase_warmup_days: null
+  eval_start_tick: 15
+  d013_trailing_zero_days: 30
+model:
+  lag_window: 3
+  series_embed_dim: 8
+  hidden_dims:
+  - 32
+  - 16
+  dropout: 0.0
+  max_series_capacity: 128
+  loss: l1
+  learning_rate: 0.001
+  weight_decay: 0.0001
+  epochs: 15
+  batch_size: 1024
+baselines:
+  retrain_every_days: 100
+selection:
+  train_end_tick: 8
+  val_start_tick: 9
+  val_end_tick: 14
+  seed: 42
+  relative_tolerance: 0.0
+  grid:
+  - hidden_dims:
+    - 32
+    - 16
+    dropout: 0.0
+    learning_rate: 0.001
+  - hidden_dims:
+    - 32
+    - 16
+    dropout: 0.0
+    learning_rate: 0.003
+  - hidden_dims:
+    - 32
+    - 16
+    dropout: 0.1
+    learning_rate: 0.001
+  - hidden_dims:
+    - 32
+    - 16
+    dropout: 0.1
+    learning_rate: 0.003
+  - hidden_dims:
+    - 64
+    - 32
+    dropout: 0.0
+    learning_rate: 0.001
+  - hidden_dims:
+    - 64
+    - 32
+    dropout: 0.0
+    learning_rate: 0.003
+  - hidden_dims:
+    - 64
+    - 32
+    dropout: 0.1
+    learning_rate: 0.001
+  - hidden_dims:
+    - 64
+    - 32
+    dropout: 0.1
+    learning_rate: 0.003
+lightgbm_grid:
+- num_leaves: 4
+  learning_rate: 0.1
+  n_estimators: 6
+  min_child_samples: 1
+- num_leaves: 3
+  learning_rate: 0.05
+  n_estimators: 4
+  min_child_samples: 1
+- num_leaves: 2
+  learning_rate: 0.2
+  n_estimators: 2
+  min_child_samples: 1
+reference_model: {}
+drift: {}
+ewc: {}
+replay: {}
+retrain: {}
+serving: {}

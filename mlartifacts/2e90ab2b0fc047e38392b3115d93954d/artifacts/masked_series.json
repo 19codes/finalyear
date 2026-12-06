@@ -1,0 +1,56 @@
+[
+  {
+    "category": "Category_002",
+    "warehouse": "Whse_S",
+    "tier": "sparse",
+    "last_date": "2015-12-28",
+    "trailing_zero_days": 264,
+    "masked_eval_ticks": 264,
+    "fully_excluded": false
+  },
+  {
+    "category": "Category_004",
+    "warehouse": "Whse_S",
+    "tier": "sparse",
+    "last_date": "2015-12-29",
+    "trailing_zero_days": 263,
+    "masked_eval_ticks": 263,
+    "fully_excluded": false
+  },
+  {
+    "category": "Category_010",
+    "warehouse": "Whse_S",
+    "tier": "sparse",
+    "last_date": "2015-12-31",
+    "trailing_zero_days": 261,
+    "masked_eval_ticks": 261,
+    "fully_excluded": false
+  },
+  {
+    "category": "Category_013",
+    "warehouse": "Whse_S",
+    "tier": "sparse",
+    "last_date": "2016-07-11",
+    "trailing_zero_days": 124,
+    "masked_eval_ticks": 124,
+    "fully_excluded": false
+  },
+  {
+    "category": "Category_016",
+    "warehouse": "Whse_S",
+    "tier": "sparse",
+    "last_date": "2016-05-23",
+    "trailing_zero_days": 159,
+    "masked_eval_ticks": 159,
+    "fully_excluded": false
+  },
+  {
+    "category": "Category_025",
+    "warehouse": "Whse_S",
+    "tier": "sparse",
+    "last_date": "2015-09-28",
+    "trailing_zero_days": 329,
+    "masked_eval_ticks": 329,
+    "fully_excluded": false
+  }
+]
