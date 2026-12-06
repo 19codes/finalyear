@@ -3,7 +3,7 @@
 Updated by the /session-handoff workflow at the end of every session. Read this first every session.
 
 ## Current milestone
-M5-0 - M5 prerequisite decisions D-028 to D-030 recorded (Status: COMPLETE; next: M5-1 natural-drift screening script, tests and single run, then M5-2 reference model and ADWIN detector v1).
+M5-1 - Natural-drift screening script, tests, and single run (Status: COMPLETE; Stage-I visual demo & slide charts added; next: M5-2 reference model and ADWIN detector v1).
 
 ## Completed
 - Milestone M0 completed (repo initialized, environment verified with all checks passed, pre-commit installed, smoke tests passing)
@@ -115,11 +115,20 @@ M5-0 - M5 prerequisite decisions D-028 to D-030 recorded (Status: COMPLETE; next
   - Read-only probe of the real parquet (2026-12-04, not a protocol output): Category_028 x Whse_A has 13 return days (all target 0; 2 in warm-up, 11 in evaluation; the -107,497 day is tick 462, 2013-10-09). The 15 sparse series outside the macro-MASE set are fully explained: 12 with no pre-evaluation history, 1 with 25 pre-evaluation observations (Category_012 x Whse_A), and 2 with a frozen lag-5 MASE scale of exactly 0 (Category_025 x Whse_S and Category_010 x Whse_S); 16 series are in the set.
   - docs/results/baseline_benchmark.md item 7 wording and docs/results/forecast_analysis_reading.md section 2 updated accordingly; docs/BUILD_PLAN.md rows M5-0, M5-1, M5-2; SPEC_ISSUES #15 amended, #26 and #27 added.
 
+- Slice M5-1 (2026-12-06, merged to `main` commit `7a83158` + report `342d68e`):
+  - `src/driftcl/config.py` & `configs/project.yaml`: typed `ReferenceModelConfig` and `DriftConfig` (`extra="forbid"`), set `holiday_window_days: 0` per D-028 10%-budget rule on locked `holidays 0.108`.
+  - `src/driftcl/drift/screening.py`, `src/driftcl/drift/__init__.py`, `scripts/screen_natural_drift.py`: D-030 Pelt (`l2`, `min_size=8`, `jump=2`, `pen=3*sigma_hat^2*ln(208)`) screening strictly on `demand`, D-028 calendar-only suppression counts, D-030 item 8 seeded synthetic calibration, SHA-256 input gate, and report generator.
+  - `tests/test_config.py` (+1 test) & `tests/test_screen_natural_drift.py` (7 tests): config bounds/`extra="forbid"`, D-028 `w=0` check, `sigma_hat`, `52k +/- 4` recurrence guard, eligibility/degenerate accounting, `demand_net` isolation, `D-020 #6` outcome switch, synthetic calibration reproducibility, and CLI SHA-256 hard stop.
+  - Single run on clean `main` generated `docs/results/natural_drift_screening.md`: `94` series (`79` screened, `13` ineligible, `2` degenerate), `N_qual = 53` (`core=37, extended=13, sparse=3`), `N_strong = 38` (`core=31, extended=7, sparse=0`), `10` seasonal-recurrent qualifying events excluded, `378` return days in screened window (`484` overall), D-020 #6 outcome = `natural_drift_primary`, D-028 `w = 0` (`8.0%` warm-up union).
+- Stage-I visual demo & chart export (2026-12-06):
+  - `scripts/export_stage1_charts.py`: generates 5 presentation PNG charts into `scratch/stage1_charts/` from processed Parquet, logged `mlartifacts/` seed-42 forecasts, `baseline_benchmark.md` / `forecast_analysis.md`, and `M5-1` screening.
+  - `scripts/demo_stage1.py`: read-only Streamlit Stage-I explorer (`Scope & Progress`, `Stream Replay & Drift Breaks`, `Forecast vs. Actual`, `Benchmark & Drift Proof`).
+
 ## In progress / resume point
-- Next = M5-1: scripts/screen_natural_drift.py implementing D-030 exactly, typed reference_model and drift config blocks, reproducible synthetic calibration, one run on a clean tree, docs/results/natural_drift_screening.md. Then M5-2. No detector is built or run before the screening report is committed.
+- Next = M5-2: reference model (seasonal-naive + holiday regressors, frozen between quarterly refreshes) and ADWIN detector v1 with holiday suppression and warm-up residual normalizer (D-029 5).
 
 ## Failing or skipped tests
-- (none) - 336 collected test items (328 test functions) across 21 test files, ruff and pyright clean:
+- (none) - 344 collected test items (336 test functions) across 22 test files, ruff and pyright clean:
   - tests/test_analysis_bootstrap.py: 17
   - tests/test_analysis_gate.py: 11
   - tests/test_analysis_panel.py: 8
@@ -129,13 +138,14 @@ M5-0 - M5 prerequisite decisions D-028 to D-030 recorded (Status: COMPLETE; next
   - tests/test_baselines_gbm.py: 14
   - tests/test_baselines_neural.py: 41 (43 items)
   - tests/test_batching.py: 24
-  - tests/test_config.py: 19
+  - tests/test_config.py: 20
   - tests/test_harness.py: 15
   - tests/test_lightgbm_selection.py: 7
   - tests/test_loader.py: 17
   - tests/test_metrics.py: 16
   - tests/test_mlflow_logger.py: 9
   - tests/test_run_baseline.py: 21 (27 items)
+  - tests/test_screen_natural_drift.py: 7
   - tests/test_selection.py: 18
   - tests/test_series.py: 22
   - tests/test_simulator.py: 18
@@ -205,8 +215,8 @@ M5-0 - M5 prerequisite decisions D-028 to D-030 recorded (Status: COMPLETE; next
 - docs/results/forecast_analysis.md is hash-pinned as committed (LF): SHA-256 5434EDD119087ADEC65B21E21E28F0AAE788E9D27D2953E27063856C0A9CD36C. On a CRLF Windows working copy the same file hashes to 648A28E65B2048395100005AF0E20B1379FAAE8C8EFA873A4724DE9AC06339FF. Verify the committed bytes with git show HEAD:docs/results/forecast_analysis.md redirected through cmd /c, then Get-FileHash. Do not renormalise line endings.
 
 ## Next 3 actions
-1. M5-1 natural-drift screening script, tests and single run (D-030).
-2. M5-2 reference model and ADWIN detector v1 (after M5-1 is merged and run).
+1. Stage-I External Exam demo using `scripts/demo_stage1.py`, `scratch/stage1_charts/`, and MLflow UI (`mlflow.db`).
+2. M5-2 reference model and ADWIN detector v1 (`src/driftcl/drift/`).
 3. M6 walking skeleton (detect, naive retrain, candidate, gate, swap) including the drift-triggered segment-only naive fine-tune comparator (D-020 4).
 
 ## Team roles (spec Sec 10)
